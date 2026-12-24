@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, master, feature/mobile-settlement-improvements]
+    branches: [main, master, feature/mobile-settlement-improvements, fix/native-backup-export]
 
 jobs:
   build:
@@ -33,6 +33,11 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Configure stable debug signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          cp signing/debug.keystore "$HOME/.android/debug.keystore"
+
       - name: Build debug APK
         run: |
           cd android
@@ -44,4 +49,3 @@ jobs:
         with:
           name: StackSettler-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
-
