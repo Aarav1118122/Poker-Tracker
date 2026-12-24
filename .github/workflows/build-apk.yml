@@ -60,10 +60,13 @@ jobs:
           if marker not in s:
               raise SystemExit("Could not find Android buildTypes block; refusing to build unsigned APK")
           s = s.replace(marker, signing + marker, 1)
+          build_types_index = s.find(marker)
           release_marker = "        release {"
-          if release_marker not in s:
-              raise SystemExit("Could not find release build type")
-          s = s.replace(release_marker, release_marker + "\n            signingConfig signingConfigs.release", 1)
+          release_index = s.find(release_marker, build_types_index + len(marker))
+          if release_index < 0:
+              raise SystemExit("Could not find release build type inside buildTypes block")
+          insert_at = release_index + len(release_marker)
+          s = s[:insert_at] + "\n            signingConfig signingConfigs.release" + s[insert_at:]
           p.write_text(s)
           PY
 
