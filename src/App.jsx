@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { 
   Users, History, Plus, DollarSign, ArrowRight, Save, 
   CheckCircle2, AlertCircle, X, ChevronRight, Calculator,
@@ -1075,7 +1077,37 @@ export default function App() {
   const exportNow = async (kind) => {
     const text = kind === 'json' ? buildBackup() : buildCsv();
     const day = new Date().toISOString().slice(0, 10);
-    const dl = downloadFile(text, kind === 'json' ? `stacksettler-backup-${day}.json` : `stacksettler-games-${day}.csv`, kind === 'json' ? 'application/json' : 'text/csv');
+    const filename = kind === 'json'
+      ? `stacksettler-backup-${day}.json`
+      : `stacksettler-games-${day}.csv`;
+    const mime = kind === 'json' ? 'application/json' : 'text/csv';
+
+    if (Capacitor.isNativePlatform()) {
+      try {
+        // Write the complete export to app cache, then share its content URI.
+        // Android's system share sheet lets the user save it to Files, Drive, etc.
+        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Cache });
+        const file = await Filesystem.getUri({ path: filename, directory: Directory.Cache });
+        await Share.share({
+          title: filename,
+          text: kind === 'json' ? 'StackSettler data backup' : 'StackSettler game history export',
+          files: [file.uri],
+          dialogTitle: 'Save or share export'
+        });
+        setBackupText('');
+        showToast('Backup file ready to save or share');
+      } catch (err) {
+        const copied = await copyText(text);
+        setBackupText(text);
+        showToast(copied
+          ? 'Could not open Android sharing. Backup text copied.'
+          : 'Export could not be shared. Your app data is unchanged.');
+      }
+      return;
+    }
+
+    // Keep the existing browser download and clipboard fallback on the web.
+    const dl = downloadFile(text, filename, mime);
     const cp = await copyText(text);
     setBackupText(text);
     showToast(dl && cp ? 'File saved and text copied' : dl ? 'File saved' : cp ? 'Copied to clipboard' : 'Select the text below to copy it');
@@ -1480,6 +1512,7 @@ export default function App() {
               <button onClick={() => exportNow('json')} className="h-11 bg-indigo-600 text-white font-bold rounded-xl text-sm flex items-center justify-center">Backup (JSON)</button>
               <button onClick={() => exportNow('csv')} className="h-11 bg-slate-700 text-slate-100 font-semibold rounded-xl text-sm flex items-center justify-center">Games (CSV)</button>
             </div>
+            <p className="text-xs text-slate-500 mt-2">On Android, choose Files or Drive in the share sheet to save the export.</p>
             {backupText && (
               <textarea readOnly value={backupText} onFocus={(e) => e.target.select()} className="w-full h-24 mt-2 bg-slate-900 border border-slate-600 rounded-xl p-2 text-xs text-slate-300" />
             )}
