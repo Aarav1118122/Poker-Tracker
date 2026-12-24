@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, master, feature/mobile-settlement-improvements, fix/native-backup-export]
+    branches: [main, master, fix/backup-export-stable-install]
 
 jobs:
   build:
@@ -33,19 +33,51 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure stable debug signing key
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
-          cp signing/debug.keystore "$HOME/.android/debug.keystore"
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/stacksettler-release.jks"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          marker = "    buildTypes {"
+          signing = """    signingConfigs {
+                  release {
+                      storeFile file(System.getenv("RUNNER_TEMP") + "/stacksettler-release.jks")
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
 
-      - name: Build debug APK
+          """
+          if marker not in s:
+              raise SystemExit("Could not find Android buildTypes block; refusing to build unsigned APK")
+          s = s.replace(marker, signing + marker, 1)
+          build_types_index = s.find(marker)
+          release_marker = "        release {"
+          release_index = s.find(release_marker, build_types_index + len(marker))
+          if release_index < 0:
+              raise SystemExit("Could not find release build type inside buildTypes block")
+          insert_at = release_index + len(release_marker)
+          s = s[:insert_at] + "\n            signingConfig signingConfigs.release" + s[insert_at:]
+          p.write_text(s)
+          PY
+
+      - name: Build signed release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: StackSettler-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: StackSettler-migration-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
