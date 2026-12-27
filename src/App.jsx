@@ -2125,6 +2125,10 @@ export default function App() {
           </div>
         </div>
 
+        <button onClick={() => setActiveTab('playerDetail')} className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 px-4 rounded-xl flex items-center justify-center transition-colors">
+          <BookOpen size={18} className="mr-2" /> View full player history <ChevronRight size={18} className="ml-1" />
+        </button>
+
         {st.games === 0 ? (
           <div className="bg-slate-800 rounded-2xl border border-slate-700 p-8 text-center">
             <h3 className="text-lg font-medium text-white mb-2">No games yet</h3>
@@ -2189,6 +2193,109 @@ export default function App() {
             </div>
           </>
         )}
+      </div>
+    );
+  };
+
+  const renderPlayerDetail = () => {
+    if (!selectedPlayer) return null;
+    const name = selectedPlayer.name;
+    const st = statsByName[name] || computePlayerStats(gamesHistory, name);
+    const gameRows = [...st.rows].sort((a, b) => new Date(b.date) - new Date(a.date));
+    // Match the same definition used by the Paid/Received summary tiles:
+    // only real main-Ledger payments, never game-tab payments or balance clears.
+    const ledgerTransactions = settlements
+      .filter(tx => tx.type !== 'balance-clear' && (tx.source === 'ledger' || (!tx.source && !tx.gameId)) && (tx.from === name || tx.to === name))
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+    const paid = ledgerTransactions.filter(tx => tx.from === name).reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+    const received = ledgerTransactions.filter(tx => tx.to === name).reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+    return (
+      <div className="max-w-4xl mx-auto animation-fade-in space-y-5">
+        <button onClick={() => setActiveTab('playerStats')} className="text-slate-400 hover:text-white flex items-center"><ChevronRight size={20} className="mr-1 rotate-180" /> Back to stats</button>
+
+        <div className="bg-slate-800 rounded-2xl border border-slate-700 p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs uppercase tracking-wide text-slate-500">Player history</div>
+              <h2 className="text-2xl font-extrabold text-white mt-1">{name}</h2>
+            </div>
+            <div className="rounded-xl bg-slate-900/70 p-3 text-indigo-300"><History size={24} /></div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-5">
+            <div className="bg-slate-900/70 rounded-xl p-3">
+              <div className="text-xs text-slate-500">Games played</div>
+              <div className="text-xl font-black text-white mt-1">{gameRows.length}</div>
+            </div>
+            <div className="bg-slate-900/70 rounded-xl p-3">
+              <div className="text-xs text-slate-500">Paid through Ledger</div>
+              <div className="text-xl font-black text-rose-300 mt-1">{formatCurrency(paid)}</div>
+            </div>
+            <div className="bg-slate-900/70 rounded-xl p-3 col-span-2 sm:col-span-1">
+              <div className="text-xs text-slate-500">Received through Ledger</div>
+              <div className="text-xl font-black text-emerald-300 mt-1">{formatCurrency(received)}</div>
+            </div>
+          </div>
+        </div>
+
+        <section className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden">
+          <div className="p-4 border-b border-slate-700">
+            <h3 className="text-white font-bold">All game results</h3>
+            <p className="text-xs text-slate-500 mt-1">Every saved game this player participated in, newest first.</p>
+          </div>
+          {gameRows.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-8">No game results recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-700/60">
+              {gameRows.map((r, i) => {
+                const game = gamesHistory.find(g => g.id === r.gameId);
+                return (
+                  <button key={r.gameId || i} onClick={() => {
+                    if (game) { setSelectedGame(game); setDetailsBackTab('playerDetail'); setActiveTab('details'); }
+                  }} disabled={!game} className="w-full text-left flex items-center justify-between gap-3 p-4 hover:bg-slate-700/30 disabled:opacity-60">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-200">{formatDate(r.date)}</div>
+                      <div className="text-xs text-slate-500 mt-1">{formatCurrency(r.buyIn)} bought in · {formatCurrency(r.cashOut)} cashed out{r.minutes !== null ? ` · ${formatDuration(r.minutes)}` : ''}</div>
+                      {game && <div className="text-[11px] text-slate-600 mt-1">Total pot: {formatCurrency(game.totalPot)} · {game.players?.length || 0} players</div>}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`font-bold ${toneOf(r.net) === 'pos' ? 'text-emerald-400' : toneOf(r.net) === 'neg' ? 'text-rose-400' : 'text-slate-400'}`}>{formatSigned(r.net)}</span>
+                      {game && <ChevronRight size={17} className="text-slate-500" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden">
+          <div className="p-4 border-b border-slate-700">
+            <h3 className="text-white font-bold">All Ledger transactions</h3>
+            <p className="text-xs text-slate-500 mt-1">Only payments actually recorded in the main Ledger. Suggested dues and game-tab payments are not included.</p>
+          </div>
+          {ledgerTransactions.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-8">No Ledger payments recorded for this player.</p>
+          ) : (
+            <div className="divide-y divide-slate-700/60">
+              {ledgerTransactions.map(tx => {
+                const isPaid = tx.from === name;
+                return (
+                  <div key={tx.id} className="flex items-center justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-bold uppercase tracking-wide ${isPaid ? 'text-rose-300' : 'text-emerald-300'}`}>{isPaid ? 'Paid' : 'Received'}</span>
+                        <span className="text-sm text-slate-200 truncate">{isPaid ? `to ${tx.to}` : `from ${tx.from}`}</span>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1">{tx.date ? formatDate(tx.date) : 'Date unavailable'}</div>
+                    </div>
+                    <div className={`font-bold shrink-0 ${isPaid ? 'text-rose-300' : 'text-emerald-300'}`}>{formatCurrency(tx.amount)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     );
   };
@@ -2656,6 +2763,7 @@ export default function App() {
     if (settingsOpen) { setSettingsOpen(false); return true; }
     if (moreOpen) { setMoreOpen(false); return true; }
     if (currentTab === 'details') { setActiveTab(detailsBackTab || 'history'); return true; }
+    if (currentTab === 'playerDetail') { setActiveTab('playerStats'); return true; }
     if (currentTab === 'playerStats') { setActiveTab(statsBackTab || 'players'); return true; }
     if (currentTab === 'ledger' || currentTab === 'archive') { setMoreOpen(true); setActiveTab('home'); return true; }
     if (currentTab !== 'home') { setMoreOpen(false); setActiveTab('home'); return true; }
@@ -2707,7 +2815,7 @@ export default function App() {
     { key: 'history', label: 'History', Icon: History },
     { key: 'more', label: 'More', Icon: Menu }
   ];
-  const pageTitles = { home: 'Home', session: 'Live session', players: 'Players', playerStats: 'Player stats', rankings: 'Rankings', ledger: 'Ledger', history: 'History', details: 'Game', archive: 'Archive' };
+  const pageTitles = { home: 'Home', session: 'Live session', players: 'Players', playerStats: 'Player stats', playerDetail: 'Player history', rankings: 'Rankings', ledger: 'Ledger', history: 'History', details: 'Game', archive: 'Archive' };
   const moreActive = moreOpen || currentTab === 'ledger' || currentTab === 'archive';
 
   return (
@@ -2723,6 +2831,7 @@ export default function App() {
         {currentTab === 'session' && renderActiveSession()}
         {currentTab === 'players' && renderPlayers()}
         {currentTab === 'playerStats' && renderPlayerStats()}
+        {currentTab === 'playerDetail' && renderPlayerDetail()}
         {currentTab === 'rankings' && renderRankings()}
         {currentTab === 'ledger' && renderLedger()}
         {currentTab === 'history' && renderHistory()}
