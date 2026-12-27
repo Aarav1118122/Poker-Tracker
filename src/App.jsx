@@ -500,12 +500,12 @@ const ChartCard = ({ title, subtitle, children }) => (
 
 const StatTile = ({ label, value, sub, tone, readable = false, accent }) => {
   const accents = {
-    indigo: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
-    blue: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
-    purple: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
-    emerald: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]'
+    indigo: 'bg-[#ffd24a] border-transparent text-[#1a1b24]',
+    blue: 'bg-[#9ad9f7] border-transparent text-[#0c2a3a]',
+    purple: 'bg-[#ff9b45] border-transparent text-[#3a1a06]',
+    emerald: 'bg-[#86e39a] border-transparent text-[#10331b]'
   };
-  const accentText = { indigo: 'text-[#1a1b24]', blue: 'text-[#1a1b24]', purple: 'text-[#1a1b24]', emerald: 'text-[#1a1b24]' };
+  const accentText = { indigo: 'text-[#1a1b24]', blue: 'text-[#0c2a3a]', purple: 'text-[#3a1a06]', emerald: 'text-[#10331b]' };
   const colored = !!accent && accents[accent];
   return (
     <div className={`stat-tile rounded-3xl p-4 border ${colored ? accents[accent] : readable ? 'bg-slate-700/90 border-slate-600 text-slate-100' : 'bg-slate-800 border-transparent text-[#1a1b24]'}`}>
