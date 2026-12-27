@@ -721,7 +721,7 @@ export default function App() {
     try { localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(ledgerPlans)); } catch (e) {}
   }, [ledgerPlans]);
   useEffect(() => {
-    if (ledgerPlan && ledgerPlan.key !== balanceKey) {
+    if (ledgerPlan && ledgerPlan.key !== ledgerBalanceKey) {
       setLedgerPlan(null);
       showToast('Balances changed, so your custom plan was reset');
     }
@@ -791,7 +791,7 @@ export default function App() {
   };
 
   const handleSettlePayment = (from, to, amount, meta = {}) => {
-    const ledgerMeta = meta.source === 'ledger' ? { ledgerId: ledgerViewId } : {};
+    const ledgerMeta = meta.source === 'ledger' ? { ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId } : {};
     const newTx = { id: generateId(), date: new Date().toISOString(), from, to, amount, ...ledgerMeta, ...meta };
     const updated = [newTx, ...settlements];
     setSettlements(updated);
@@ -1404,7 +1404,7 @@ export default function App() {
       confirmLabel: 'Clear balances',
       onConfirm: () => {
         const date = new Date().toISOString();
-        const clears = rows.map(tx => ({ ...tx, id: generateId(), date, type: 'balance-clear', ledgerId: ledgerViewId }));
+        const clears = rows.map(tx => ({ ...tx, id: generateId(), date, type: 'balance-clear', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId }));
         persistSettlements([...clears, ...settlements]);
         setLedgerPlan(null);
         showToast('Remaining ledger balances cleared');
@@ -1414,8 +1414,8 @@ export default function App() {
 
   const settleLedgerRow = (tx) => {
     confirmPayments([tx], () => {
-      handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'ledger', ledgerId: ledgerViewId });
-      if (customLedgerActive) {
+      handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'ledger', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId });
+      if (ledgerCustomActive) {
         const rows = ledgerPlan.rows.filter(r => r.id !== tx.id);
         const nets = {};
         ledgerMaster.forEach(p => { nets[p.name] = p.net; });
@@ -1457,7 +1457,7 @@ export default function App() {
     if (!paymentSheet.from || !paymentSheet.to || paymentSheet.from === paymentSheet.to || !(amt > 0)) return;
     const pay = { from: paymentSheet.from, to: paymentSheet.to, amount: amt };
     setPaymentSheet(null);
-    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { source: 'game', gameId: paymentSheet.gameId } : { source: 'ledger', ledgerId: ledgerViewId }); showToast('Payment recorded'); });
+    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { source: 'game', gameId: paymentSheet.gameId } : { source: 'ledger', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId }); showToast('Payment recorded'); });
   };
 
   // --- Sheets ---
@@ -2467,6 +2467,12 @@ export default function App() {
           <button onClick={createLedger} className="px-3 py-2 rounded-lg text-sm font-semibold border border-slate-600 text-slate-300">+ New ledger</button>
         </div>
         <div className="text-xs text-slate-500 mt-2">{ledgerViewId === 'combined' ? gamesHistory.length : ledgerGamesHistory.length} games in this view</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+          <StatTile label="Games" value={ledgerGamesHistory.length} />
+          <StatTile label="Total pot" value={formatCurrency(ledgerGamesHistory.reduce((sum, g) => sum + (g.totalPot || 0), 0))} />
+          <StatTile label="Players" value={new Set(ledgerGamesHistory.flatMap(g => (g.players || []).map(p => p.name))).size} />
+          <StatTile label="Recorded payments" value={ledgerSettlements.filter(tx => tx.type !== 'balance-clear').length} />
+        </div>
       </div>
       <div className="flex gap-2">
         <button onClick={openLedgerPlanEditor} className="flex-1 h-11 bg-indigo-600 text-white font-bold rounded-xl flex items-center justify-center text-sm"><Pencil size={16} className="mr-1.5" /> Edit who pays who</button>
