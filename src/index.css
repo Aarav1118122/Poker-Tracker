@@ -29,20 +29,26 @@ input, select, textarea { font-size: 16px; }
 .tile-grid > .stat-tile:nth-child(4n+3) { background-color: #86e39a; }
 .tile-grid > .stat-tile:nth-child(4n+4) { background-color: #9ad9f7; }
 .sheet { max-height: 90vh !important; max-height: 92dvh !important; }
-.tall-sheet { height: min(86vh, 700px); height: min(86dvh, 700px); max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-
-
-/* Mobile ergonomics: respect device insets and keep the primary action easy to reach. */
 .tall-sheet {
-  max-height: 92dvh;
-  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  height: min(86dvh, 700px);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 12px;
 }
-.tall-sheet button {
-  touch-action: manipulation;
+.tall-sheet > button:last-child {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  min-height: 60px;
+  margin-top: 12px;
+  margin-bottom: 0;
 }
-@media (max-height: 700px) {
-  .tall-sheet {
-    height: 92dvh;
-    max-height: 92dvh;
-  }
+.tall-sheet > div:nth-of-type(2) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
