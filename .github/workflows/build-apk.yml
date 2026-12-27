@@ -41,7 +41,7 @@ jobs:
           p = Path("android/app/build.gradle")
           s = p.read_text()
           s, code_count = re.subn(r'versionCode\s+\d+', 'versionCode 6', s, count=1)
-          s, name_count = re.subn(r'versionName\s+"[^"]+"', 'versionName "2.5"', s, count=1)
+          s, name_count = re.subn(r'versionName\s+"[^"]+"', 'versionName "3.0"', s, count=1)
           if code_count != 1 or name_count != 1:
               raise SystemExit("Could not safely set Android versionCode/versionName")
           p.write_text(s)
