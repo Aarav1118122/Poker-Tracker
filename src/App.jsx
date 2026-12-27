@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { 
   Users, History, Plus, DollarSign, ArrowRight, Save, 
@@ -1086,12 +1086,32 @@ export default function App() {
       try {
         // Write the complete export to app cache, then share its content URI.
         // Android's system share sheet lets the user save it to Files, Drive, etc.
-        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Cache });
-        const file = await Filesystem.getUri({ path: filename, directory: Directory.Cache });
+        // Write as explicit UTF-8, then read the file back before sharing it.
+        // This prevents Android from sharing a tiny/empty file if the write was corrupted.
+        const written = await Filesystem.writeFile({
+          path: filename,
+          data: text,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8,
+          recursive: true
+        });
+        const verified = await Filesystem.readFile({
+          path: filename,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8
+        });
+        if (verified.data !== text) {
+          throw new Error('Export verification failed: saved file does not match the backup data.');
+        }
+        const fileUri = written.uri || (await Filesystem.getUri({
+          path: filename,
+          directory: Directory.Cache
+        })).uri;
+        if (!fileUri) throw new Error('Android did not return a file URI for the export.');
         await Share.share({
           title: filename,
           text: kind === 'json' ? 'StackSettler data backup' : 'StackSettler game history export',
-          files: [file.uri],
+          files: [fileUri],
           dialogTitle: 'Save or share export'
         });
         setBackupText('');
@@ -2552,8 +2572,8 @@ export default function App() {
         )}
 
         {newGameModal.isOpen && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4">
-            <div className="bg-slate-800 border border-slate-700 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 w-full sm:max-w-md tall-sheet sheet">
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto overscroll-contain">
+            <div className="bg-slate-800 border border-slate-700 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 w-full sm:max-w-md tall-sheet sheet shrink-0">
               <div className="flex justify-between mb-4 shrink-0"><h3 className="text-xl font-bold text-white">Select Players</h3><button onClick={() => setNewGameModal({isOpen: false, selectedPlayerIds: []})} className="text-slate-400"><X size={20} /></button></div>
               <form onSubmit={handleAddPlayerFromModal} className="flex gap-2 mb-4 shrink-0">
                 <input type="text" placeholder="Add a new player..." className="flex-1 bg-slate-900 border border-slate-600 rounded-lg py-2.5 px-3 text-white focus:outline-none focus:border-indigo-500" value={newGamePlayerInput} onChange={(e) => setNewGamePlayerInput(e.target.value)} />
@@ -2572,7 +2592,7 @@ export default function App() {
                   </label>
                 ))}
               </div>
-              <button onClick={submitNewGame} disabled={newGameModal.selectedPlayerIds.length === 0} className="w-full min-h-[58px] shrink-0 bg-[#6366f1] hover:bg-[#818cf8] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-extrabold py-4 px-4 rounded-xl shadow-lg shadow-indigo-950/40 ring-1 ring-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300 mb-[max(0.5rem,env(safe-area-inset-bottom))]">Start Game Session{newGameModal.selectedPlayerIds.length > 0 ? ` (${newGameModal.selectedPlayerIds.length} players)` : ''}</button>
+              <button onClick={submitNewGame} disabled={newGameModal.selectedPlayerIds.length === 0} className="w-full min-h-[58px] shrink-0 mt-2 bg-[#6366f1] hover:bg-[#818cf8] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-extrabold py-4 px-4 rounded-xl shadow-lg shadow-indigo-950/40 ring-1 ring-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300">Start Game Session{newGameModal.selectedPlayerIds.length > 0 ? ` (${newGameModal.selectedPlayerIds.length} players)` : ''}</button>
             </div>
           </div>
         )}
