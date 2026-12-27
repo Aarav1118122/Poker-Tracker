@@ -498,13 +498,23 @@ const ChartCard = ({ title, subtitle, children }) => (
   </div>
 );
 
-const StatTile = ({ label, value, sub, tone }) => (
-  <div className="stat-tile bg-slate-800 rounded-3xl p-4 text-[#1a1b24]">
-    <div className="text-[11px] font-bold uppercase tracking-wide text-[#1a1b24]/60 mb-1">{label}</div>
-    <div className={`text-2xl font-black ${tone === 'pos' ? 'text-[#0b4a22]' : tone === 'neg' ? 'text-[#7a1212]' : 'text-[#1a1b24]'}`}>{value}</div>
-    {sub && <div className="text-xs font-medium text-[#1a1b24]/70 mt-1">{sub}</div>}
-  </div>
-);
+const StatTile = ({ label, value, sub, tone, readable = false, accent }) => {
+  const accents = {
+    indigo: 'bg-[#ffd24a] border-transparent text-[#1a1b24]',
+    blue: 'bg-[#9ad9f7] border-transparent text-[#0c2a3a]',
+    purple: 'bg-[#ff9b45] border-transparent text-[#3a1a06]',
+    emerald: 'bg-[#86e39a] border-transparent text-[#10331b]'
+  };
+  const accentText = { indigo: 'text-[#1a1b24]', blue: 'text-[#0c2a3a]', purple: 'text-[#3a1a06]', emerald: 'text-[#10331b]' };
+  const colored = !!accent && accents[accent];
+  return (
+    <div className={`stat-tile rounded-3xl p-4 border ${colored ? accents[accent] : readable ? 'bg-slate-700/90 border-slate-600 text-slate-100' : 'bg-slate-800 border-transparent text-[#1a1b24]'}`}>
+      <div className={`text-[11px] font-bold uppercase tracking-wide mb-1 ${colored ? accentText[accent] : readable ? 'text-slate-300' : 'text-[#1a1b24]/60'}`}>{label}</div>
+      <div className={`text-2xl font-black ${tone === 'pos' ? (colored ? 'text-[#0b4a22]' : readable ? 'text-emerald-300' : 'text-[#0b4a22]') : tone === 'neg' ? (colored ? 'text-[#7a1212]' : readable ? 'text-rose-300' : 'text-[#7a1212]') : colored ? accentText[accent] : readable ? 'text-white' : 'text-[#1a1b24]'}`}>{value}</div>
+      {sub && <div className={`text-xs font-medium mt-1 ${colored ? accentText[accent] : readable ? 'text-slate-300' : 'text-[#1a1b24]/70'}`}>{sub}</div>}
+    </div>
+  );
+};
 
 const SheetShell = ({ title, subtitle, onClose, children }) => (
   <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4">
@@ -2531,10 +2541,10 @@ export default function App() {
         )}
         <div className="text-xs text-slate-500 mt-2">{ledgerViewId === 'combined' ? gamesHistory.length : ledgerGamesHistory.length} games in this view</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
-          <StatTile label="Games" value={ledgerGamesHistory.length} />
-          <StatTile label="Total pot" value={formatCurrency(ledgerGamesHistory.reduce((sum, g) => sum + (g.totalPot || 0), 0))} />
-          <StatTile label="Players" value={new Set(ledgerGamesHistory.flatMap(g => (g.players || []).map(p => p.name))).size} />
-          <StatTile label="Recorded payments" value={ledgerSettlements.filter(tx => tx.type !== 'balance-clear').length} />
+          <StatTile label="Games" value={ledgerGamesHistory.length} accent="indigo" />
+          <StatTile label="Total pot" value={formatCurrency(ledgerGamesHistory.reduce((sum, g) => sum + (g.totalPot || 0), 0))} accent="emerald" />
+          <StatTile label="Players" value={new Set(ledgerGamesHistory.flatMap(g => (g.players || []).map(p => p.name))).size} accent="blue" />
+          <StatTile label="Recorded payments" value={ledgerSettlements.filter(tx => tx.type !== 'balance-clear').length} accent="purple" />
         </div>
       </div>
       <div className="flex gap-2">
