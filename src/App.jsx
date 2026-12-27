@@ -725,7 +725,7 @@ export default function App() {
       setLedgerPlan(null);
       showToast('Balances changed, so your custom plan was reset');
     }
-  }, [balanceKey, ledgerPlan]);
+  }, [ledgerBalanceKey, ledgerPlan]);
 
   // --- Keep the screen on during a live session ---
   useEffect(() => {
