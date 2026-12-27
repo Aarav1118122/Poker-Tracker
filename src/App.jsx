@@ -1227,9 +1227,9 @@ export default function App() {
   };
   const restoreBackup = (text) => {
     let data;
-    const normalized = String(text || '').replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    try { data = JSON.parse(normalized); } catch (e) {
-      const recovered = recoverTruncatedBackup(normalized);
+    const cleanedBackupText = String(text || '').replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { data = JSON.parse(cleanedBackupText); } catch (e) {
+      const recovered = recoverTruncatedBackup(cleanedBackupText);
       if (recovered) {
         const partialGameCount = recovered.recoveredPartialGameCount || 0;
         setConfirmModal({
@@ -1246,10 +1246,10 @@ export default function App() {
       return;
     }
     if (!data || data.app !== 'StackSettler' || !Array.isArray(data.games)) { showToast('This is not a StackSettler backup'); return; }
-    const normalized = normalizeLedgerData(data.games, data.ledgers || null);
-    setLedgers(normalized.ledgers);
+    const importedLedgerData = normalizeLedgerData(data.games, data.ledgers || null);
+    setLedgers(importedLedgerData.ledgers);
     try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(normalized.ledgers)); } catch (e) {}
-    setGamesHistory(normalized.games);
+    setGamesHistory(importedLedgerData.games);
     try { localStorage.setItem('pokerTracker_games', JSON.stringify(normalized.games)); } catch (e) {}
     const r = Array.isArray(data.roster) ? data.roster : [];
     setRoster(r); saveRoster(r);
