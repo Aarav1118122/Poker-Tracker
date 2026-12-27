@@ -1248,9 +1248,9 @@ export default function App() {
     if (!data || data.app !== 'StackSettler' || !Array.isArray(data.games)) { showToast('This is not a StackSettler backup'); return; }
     const importedLedgerData = normalizeLedgerData(data.games, data.ledgers || null);
     setLedgers(importedLedgerData.ledgers);
-    try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(normalized.ledgers)); } catch (e) {}
+    try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(importedLedgerData.ledgers)); } catch (e) {}
     setGamesHistory(importedLedgerData.games);
-    try { localStorage.setItem('pokerTracker_games', JSON.stringify(normalized.games)); } catch (e) {}
+    try { localStorage.setItem('pokerTracker_games', JSON.stringify(importedLedgerData.games)); } catch (e) {}
     const r = Array.isArray(data.roster) ? data.roster : [];
     setRoster(r); saveRoster(r);
     persistSettlements(Array.isArray(data.settlements) ? data.settlements : []);
