@@ -500,17 +500,17 @@ const ChartCard = ({ title, subtitle, children }) => (
 
 const StatTile = ({ label, value, sub, tone, readable = false, accent }) => {
   const accents = {
-    indigo: 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
-    blue: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
-    purple: 'bg-violet-500/10 border-violet-500/30 text-violet-300',
-    emerald: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+    indigo: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
+    blue: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
+    purple: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]',
+    emerald: 'bg-[#ffd24a] border-[#ffd24a] text-[#1a1b24]'
   };
-  const accentText = { indigo: 'text-indigo-300', blue: 'text-sky-300', purple: 'text-violet-300', emerald: 'text-emerald-300' };
+  const accentText = { indigo: 'text-[#1a1b24]', blue: 'text-[#1a1b24]', purple: 'text-[#1a1b24]', emerald: 'text-[#1a1b24]' };
   const colored = !!accent && accents[accent];
   return (
     <div className={`stat-tile rounded-3xl p-4 border ${colored ? accents[accent] : readable ? 'bg-slate-700/90 border-slate-600 text-slate-100' : 'bg-slate-800 border-transparent text-[#1a1b24]'}`}>
       <div className={`text-[11px] font-bold uppercase tracking-wide mb-1 ${colored ? accentText[accent] : readable ? 'text-slate-300' : 'text-[#1a1b24]/60'}`}>{label}</div>
-      <div className={`text-2xl font-black ${tone === 'pos' ? (readable || colored ? 'text-emerald-300' : 'text-[#0b4a22]') : tone === 'neg' ? (readable || colored ? 'text-rose-300' : 'text-[#7a1212]') : colored ? accentText[accent] : readable ? 'text-white' : 'text-[#1a1b24]'}`}>{value}</div>
+      <div className={`text-2xl font-black ${tone === 'pos' ? (colored ? 'text-[#0b4a22]' : readable ? 'text-emerald-300' : 'text-[#0b4a22]') : tone === 'neg' ? (colored ? 'text-[#7a1212]' : readable ? 'text-rose-300' : 'text-[#7a1212]') : colored ? accentText[accent] : readable ? 'text-white' : 'text-[#1a1b24]'}`}>{value}</div>
       {sub && <div className={`text-xs font-medium mt-1 ${colored ? accentText[accent] : readable ? 'text-slate-300' : 'text-[#1a1b24]/70'}`}>{sub}</div>}
     </div>
   );
