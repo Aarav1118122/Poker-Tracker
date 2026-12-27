@@ -69,9 +69,8 @@ const DEFAULT_LEDGERS = [
 ];
 const INSTANT_GAME_IDS = new Set(['hqsglek90', 'qixt8vz6x']);
 const normalizeLedgerData = (games, savedLedgers) => {
-  const ledgers = Array.isArray(savedLedgers) && savedLedgers.length
-    ? [...DEFAULT_LEDGERS.map(d => savedLedgers.find(x => x.id === d.id) || d), ...savedLedgers.filter(x => !DEFAULT_LEDGERS.some(d => d.id === x.id))]
-    : DEFAULT_LEDGERS;
+  // A saved list is authoritative, including intentional deletion of an empty default ledger.
+  const ledgers = Array.isArray(savedLedgers) ? savedLedgers : DEFAULT_LEDGERS;
   const chronological = [...(games || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
   const numbers = new Map();
   chronological.forEach((g, i) => numbers.set(g.id, Number(g.gameNumber) > 0 ? Number(g.gameNumber) : i + 1));
@@ -79,9 +78,11 @@ const normalizeLedgerData = (games, savedLedgers) => {
     let ledgerIds = Array.isArray(g.ledgerIds) && g.ledgerIds.length ? g.ledgerIds : null;
     if (!ledgerIds) {
       const note = String(g.notes || '').trim().toLowerCase();
-      ledgerIds = [note === 'blackjack' ? 'blackjack' : INSTANT_GAME_IDS.has(g.id) ? 'instant' : 'main'];
+      const preferred = note === 'blackjack' ? 'blackjack' : INSTANT_GAME_IDS.has(g.id) ? 'instant' : 'main';
+      ledgerIds = [ledgers.some(l => l.id === preferred) ? preferred : (ledgers[0]?.id || 'main')];
     }
-    return { ...g, gameNumber: numbers.get(g.id), ledgerIds: ledgerIds.filter(id => ledgers.some(l => l.id === id)) };
+    const validLedgerIds = ledgerIds.filter(id => ledgers.some(l => l.id === id));
+    return { ...g, gameNumber: numbers.get(g.id), ledgerIds: validLedgerIds.length ? validLedgerIds : [ledgers[0]?.id || 'main'] };
   });
   return { ledgers, games: normalizedGames };
 };
@@ -578,6 +579,7 @@ export default function App() {
   
   // --- Settled Payments & Player Stats State ---
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const [playerStatsLedgerId, setPlayerStatsLedgerId] = useState('combined');
   const [statsBackTab, setStatsBackTab] = useState('players');
   const [rankMetric, setRankMetric] = useState('totalNet');
   const [settlements, setSettlements] = useState([]);
@@ -653,6 +655,29 @@ export default function App() {
   // --- Player stats & rankings ---
   const allStats = useMemo(() => masterLedger.map(p => ({ ...computePlayerStats(gamesHistory, p.name), inRoster: p.inRoster, id: p.id })), [masterLedger, gamesHistory]);
   const statsByName = useMemo(() => { const m = {}; allStats.forEach(st => { m[st.name] = st; }); return m; }, [allStats]);
+  const playerStatsGames = useMemo(() => playerStatsLedgerId === 'combined'
+    ? gamesHistory
+    : gamesHistory.filter(g => (g.ledgerIds || ['main']).includes(playerStatsLedgerId)),
+    [gamesHistory, playerStatsLedgerId]);
+  const playerStatsSettlements = useMemo(() => settlements.filter(tx => {
+    if (tx.gameId) return playerStatsLedgerId === 'combined' || playerStatsGames.some(g => g.id === tx.gameId);
+    return playerStatsLedgerId === 'combined' || (tx.ledgerId || 'main') === playerStatsLedgerId;
+  }), [settlements, playerStatsLedgerId, playerStatsGames]);
+  const playerStatsAll = useMemo(() => {
+    const names = new Set([...roster.map(p => p.name), ...playerStatsGames.flatMap(g => (g.players || []).map(p => p.name))]);
+    return [...names].map(name => ({
+      ...computePlayerStats(playerStatsGames, name),
+      inRoster: roster.some(p => p.name === name),
+      id: roster.find(p => p.name === name)?.id || playerStatsGames.flatMap(g => g.players || []).find(p => p.name === name)?.id
+    }));
+  }, [playerStatsGames, roster]);
+  const playerStatsByName = useMemo(() => {
+    const m = {}; playerStatsAll.forEach(st => { m[st.name] = st; }); return m;
+  }, [playerStatsAll]);
+  const playerStatsEarningsRank = useMemo(() => {
+    const ranked = playerStatsAll.filter(st => st.games > 0).sort((a, b) => b.totalNet - a.totalNet);
+    return Object.fromEntries(ranked.map((st, i) => [st.name, i + 1]));
+  }, [playerStatsAll]);
   const earningsRank = useMemo(() => {
     const r = {};
     allStats.filter(st => st.games > 0).sort((a, b) => b.totalNet - a.totalNet).forEach((st, i) => { r[st.name] = i + 1; });
@@ -1096,6 +1121,31 @@ export default function App() {
     try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(next)); } catch (e) {}
     setLedgerViewId(id);
     showToast(`Created ${name.trim()} ledger`);
+  };
+  const deleteLedger = (ledgerId) => {
+    const ledger = ledgers.find(l => l.id === ledgerId);
+    if (!ledger) return;
+    if (ledgers.length <= 1) { showToast('Keep at least one ledger'); return; }
+    const hasAssignedGames = gamesHistory.some(g => (g.ledgerIds || ['main']).includes(ledgerId));
+    const hasRecordedTransactions = settlements.some(tx => tx.gameId
+      ? gamesHistory.some(g => g.id === tx.gameId && (g.ledgerIds || ['main']).includes(ledgerId))
+      : (tx.ledgerId || 'main') === ledgerId);
+    if (hasAssignedGames || hasRecordedTransactions) {
+      showToast('This ledger is not empty. Move its games and transactions first.');
+      return;
+    }
+    const next = ledgers.filter(l => l.id !== ledgerId);
+    const nextPlans = { ...ledgerPlans };
+    delete nextPlans[ledgerId];
+    setLedgers(next);
+    setLedgerPlans(nextPlans);
+    try {
+      localStorage.setItem('pokerTracker_ledgers', JSON.stringify(next));
+      localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
+    } catch (e) {}
+    if (ledgerViewId === ledgerId) setLedgerViewId('combined');
+    if (playerStatsLedgerId === ledgerId) setPlayerStatsLedgerId('combined');
+    showToast(`${ledger.name} ledger deleted`);
   };
 
   const handleDeleteGame = (gameId) => {
@@ -2157,9 +2207,10 @@ export default function App() {
 
   const renderPlayerStats = () => {
     if (!selectedPlayer) return null;
-    const st = statsByName[selectedPlayer.name] || computePlayerStats(gamesHistory, selectedPlayer.name);
-    const ledger = masterLedger.find(p => p.name === selectedPlayer.name);
-    const playerPaymentTotals = settlements.reduce((totals, tx) => {
+    const st = playerStatsByName[selectedPlayer.name] || computePlayerStats(playerStatsGames, selectedPlayer.name);
+    const playerLedgerNet = playerStatsGames.reduce((sum, g) => sum + ((g.players || []).find(p => p.name === selectedPlayer.name)?.net || 0), 0)
+      + playerStatsSettlements.reduce((sum, tx) => sum + (tx.from === selectedPlayer.name ? Number(tx.amount) || 0 : tx.to === selectedPlayer.name ? -(Number(tx.amount) || 0) : 0), 0);
+    const playerPaymentTotals = playerStatsSettlements.reduce((totals, tx) => {
       if (tx.type === 'balance-clear') return totals;
       // Include Ledger payments only. Older records have no source field; historically,
       // Ledger actions were the only settlement records without a gameId.
@@ -2170,7 +2221,7 @@ export default function App() {
       if (tx.to === selectedPlayer.name) { totals.received += amount; totals.receivedCount += 1; }
       return totals;
     }, { paid: 0, received: 0, paidCount: 0, receivedCount: 0 });
-    const rank = earningsRank[selectedPlayer.name];
+    const rank = playerStatsEarningsRank[selectedPlayer.name];
     const rows = st.rows;
     const recentRows = rows.slice(-20);
 
@@ -2184,6 +2235,11 @@ export default function App() {
     return (
       <div className="max-w-4xl mx-auto animation-fade-in space-y-6">
         <button onClick={() => setActiveTab(statsBackTab)} className="text-slate-400 hover:text-white flex items-center"><ChevronRight size={20} className="mr-1 rotate-180" /> Back</button>
+
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setPlayerStatsLedgerId('combined')} className={`px-3 py-2 rounded-lg text-sm font-semibold ${playerStatsLedgerId === 'combined' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>Combined</button>
+          {ledgers.map(l => <button key={l.id} onClick={() => setPlayerStatsLedgerId(l.id)} className={`px-3 py-2 rounded-lg text-sm font-semibold ${playerStatsLedgerId === l.id ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{l.name}</button>)}
+        </div>
 
         <div className="bg-slate-800 rounded-2xl border border-slate-700 shadow-xl overflow-hidden">
           <div className="p-5 flex flex-col gap-4 bg-slate-900/30">
@@ -2199,7 +2255,7 @@ export default function App() {
               </div>
             </div>
             <div className={`px-6 py-4 rounded-xl border ${toneOf(st.totalNet) === 'pos' ? 'bg-emerald-900/20 border-emerald-500/30' : toneOf(st.totalNet) === 'neg' ? 'bg-rose-900/20 border-rose-500/30' : 'bg-slate-900/50 border-slate-700'}`}>
-              <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">Lifetime earnings</div>
+              <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">{playerStatsLedgerId === 'combined' ? 'Combined earnings' : `${ledgers.find(l => l.id === playerStatsLedgerId)?.name || 'Ledger'} earnings`}</div>
               <div className={`text-3xl font-black ${toneOf(st.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-300'}`}>{formatSigned(st.totalNet)}</div>
             </div>
           </div>
@@ -2234,7 +2290,7 @@ export default function App() {
               <StatTile label="Total cashed out" value={formatCurrency(st.totalCashOut)} />
               <StatTile label="Paid through Ledger" value={formatCurrency(playerPaymentTotals.paid)} sub={`${playerPaymentTotals.paidCount} transactions`} />
               <StatTile label="Received through Ledger" value={formatCurrency(playerPaymentTotals.received)} sub={`${playerPaymentTotals.receivedCount} transactions`} />
-              <StatTile label="Unsettled balance" value={formatSigned(ledger ? ledger.net : 0)} tone={toneOf(ledger ? ledger.net : 0)} sub="from the Ledger tab" />
+              <StatTile label="Unsettled balance" value={formatSigned(playerLedgerNet)} tone={toneOf(playerLedgerNet)} sub={playerStatsLedgerId === 'combined' ? 'Combined ledgers' : 'Selected ledger'} />
             </div>
 
             <ChartCard title="Earnings over time" subtitle="Running total across all games">
@@ -2280,11 +2336,10 @@ export default function App() {
   const renderPlayerDetail = () => {
     if (!selectedPlayer) return null;
     const name = selectedPlayer.name;
-    const st = statsByName[name] || computePlayerStats(gamesHistory, name);
+    const st = playerStatsByName[name] || computePlayerStats(playerStatsGames, name);
     const gameRows = [...st.rows].sort((a, b) => new Date(b.date) - new Date(a.date));
-    // Match the same definition used by the Paid/Received summary tiles:
-    // only real main-Ledger payments, never game-tab payments or balance clears.
-    const ledgerTransactions = settlements
+    // Only actual Ledger payments in the selected ledger; game-tab payments remain excluded.
+    const ledgerTransactions = playerStatsSettlements
       .filter(tx => tx.type !== 'balance-clear' && (tx.source === 'ledger' || (!tx.source && !tx.gameId)) && (tx.from === name || tx.to === name))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
     const paid = ledgerTransactions.filter(tx => tx.from === name).reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
@@ -2297,7 +2352,7 @@ export default function App() {
         <div className="bg-slate-800 rounded-2xl border border-slate-700 p-5">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs uppercase tracking-wide text-slate-500">Player history</div>
+              <div className="text-xs uppercase tracking-wide text-slate-500">Player history · {playerStatsLedgerId === 'combined' ? 'Combined' : (ledgers.find(l => l.id === playerStatsLedgerId)?.name || 'Ledger')}</div>
               <h2 className="text-2xl font-extrabold text-white mt-1">{name}</h2>
             </div>
             <div className="rounded-xl bg-slate-900/70 p-3 text-indigo-300"><History size={24} /></div>
@@ -2352,7 +2407,7 @@ export default function App() {
         <section className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden">
           <div className="p-4 border-b border-slate-700">
             <h3 className="text-white font-bold">All Ledger transactions</h3>
-            <p className="text-xs text-slate-500 mt-1">Only payments actually recorded in the main Ledger. Suggested dues and game-tab payments are not included.</p>
+            <p className="text-xs text-slate-500 mt-1">Payments actually recorded in this ledger. Suggested dues and game-tab payments are not included.</p>
           </div>
           {ledgerTransactions.length === 0 ? (
             <p className="text-sm text-slate-500 text-center py-8">No Ledger payments recorded for this player.</p>
@@ -2466,6 +2521,14 @@ export default function App() {
           {ledgers.map(l => <button key={l.id} onClick={() => setLedgerViewId(l.id)} className={`px-3 py-2 rounded-lg text-sm font-semibold ${ledgerViewId === l.id ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{l.name}</button>)}
           <button onClick={createLedger} className="px-3 py-2 rounded-lg text-sm font-semibold border border-slate-600 text-slate-300">+ New ledger</button>
         </div>
+        {ledgerViewId !== 'combined' && (
+          <button onClick={() => setConfirmModal({
+            title: `Delete ${ledgers.find(l => l.id === ledgerViewId)?.name || 'this'} ledger?`,
+            message: 'Only an empty ledger can be deleted. It cannot contain assigned games or recorded payments, and at least one ledger must remain.',
+            confirmLabel: 'Delete ledger',
+            onConfirm: () => deleteLedger(ledgerViewId)
+          })} className="mt-3 text-sm font-semibold text-rose-400 hover:text-rose-300 flex items-center"><Trash2 size={15} className="mr-1.5" /> Delete this empty ledger</button>
+        )}
         <div className="text-xs text-slate-500 mt-2">{ledgerViewId === 'combined' ? gamesHistory.length : ledgerGamesHistory.length} games in this view</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
           <StatTile label="Games" value={ledgerGamesHistory.length} />
