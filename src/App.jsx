@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -2602,9 +2603,9 @@ export default function App() {
           </>
         )}
 
-        {newGameModal.isOpen && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto overscroll-contain">
-            <div className="bg-slate-800 border border-slate-700 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 w-full sm:max-w-md tall-sheet sheet shrink-0">
+        {newGameModal.isOpen && createPortal((
+          <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[100] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
+            <div className="bg-slate-800 border border-slate-700 rounded-2xl p-5 sm:p-6 w-full max-w-md tall-sheet shrink-0">
               <div className="flex justify-between mb-4 shrink-0"><h3 className="text-xl font-bold text-white">Select Players</h3><button onClick={() => setNewGameModal({isOpen: false, selectedPlayerIds: []})} className="text-slate-400"><X size={20} /></button></div>
               <form onSubmit={handleAddPlayerFromModal} className="flex gap-2 mb-4 shrink-0">
                 <input type="text" placeholder="Add a new player..." className="flex-1 bg-slate-900 border border-slate-600 rounded-lg py-2.5 px-3 text-white focus:outline-none focus:border-indigo-500" value={newGamePlayerInput} onChange={(e) => setNewGamePlayerInput(e.target.value)} />
@@ -2626,7 +2627,7 @@ export default function App() {
               <button onClick={submitNewGame} disabled={newGameModal.selectedPlayerIds.length === 0} className="w-full min-h-[58px] shrink-0 mt-2 bg-[#6366f1] hover:bg-[#818cf8] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-extrabold py-4 px-4 rounded-xl shadow-lg shadow-indigo-950/40 ring-1 ring-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300">Start Game Session{newGameModal.selectedPlayerIds.length > 0 ? ` (${newGameModal.selectedPlayerIds.length} players)` : ''}</button>
             </div>
           </div>
-        )}
+        ), document.body)}
       </div>
     );
   };
