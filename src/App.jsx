@@ -62,6 +62,29 @@ const shareOrCopy = async (title, text) => {
 };
 const INPUT_CLS = 'w-full bg-slate-900 border border-slate-600 rounded-xl py-2.5 px-3 text-white focus:outline-none focus:border-indigo-500';
 const gamePayoutId = (tx, idx) => tx.id || `p${idx}`;
+const DEFAULT_LEDGERS = [
+  { id: 'main', name: 'Main' },
+  { id: 'blackjack', name: 'Blackjack' },
+  { id: 'instant', name: 'Instant' }
+];
+const INSTANT_GAME_IDS = new Set(['hqsglek90', 'qixt8vz6x']);
+const normalizeLedgerData = (games, savedLedgers) => {
+  const ledgers = Array.isArray(savedLedgers) && savedLedgers.length
+    ? [...DEFAULT_LEDGERS.map(d => savedLedgers.find(x => x.id === d.id) || d), ...savedLedgers.filter(x => !DEFAULT_LEDGERS.some(d => d.id === x.id))]
+    : DEFAULT_LEDGERS;
+  const chronological = [...(games || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
+  const numbers = new Map();
+  chronological.forEach((g, i) => numbers.set(g.id, Number(g.gameNumber) > 0 ? Number(g.gameNumber) : i + 1));
+  const normalizedGames = (games || []).map(g => {
+    let ledgerIds = Array.isArray(g.ledgerIds) && g.ledgerIds.length ? g.ledgerIds : null;
+    if (!ledgerIds) {
+      const note = String(g.notes || '').trim().toLowerCase();
+      ledgerIds = [note === 'blackjack' ? 'blackjack' : INSTANT_GAME_IDS.has(g.id) ? 'instant' : 'main'];
+    }
+    return { ...g, gameNumber: numbers.get(g.id), ledgerIds: ledgerIds.filter(id => ledgers.some(l => l.id === id)) };
+  });
+  return { ledgers, games: normalizedGames };
+};
 
 // Works out which payments in each game are already covered by recorded payments (from the Ledger or the game)
 const computeGameSettlementStates = (games, settlements) => {
@@ -519,7 +542,11 @@ export default function App() {
   const [planEdit, setPlanEdit] = useState(null);
   const [resultsEdit, setResultsEdit] = useState(null);
   const [rankPeriod, setRankPeriod] = useState('all');
-  const [ledgerPlan, setLedgerPlan] = useState(() => { try { const raw = localStorage.getItem('pokerTracker_ledgerPlan'); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } });
+  const [ledgerViewId, setLedgerViewId] = useState('combined');
+  const [ledgers, setLedgers] = useState(DEFAULT_LEDGERS);
+  const [ledgerPlans, setLedgerPlans] = useState(() => { try { const raw = localStorage.getItem('pokerTracker_ledgerPlans'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; } });
+  const ledgerPlan = ledgerPlans[ledgerViewId] || null;
+  const setLedgerPlan = (value) => setLedgerPlans(prev => ({ ...prev, [ledgerViewId]: typeof value === 'function' ? value(prev[ledgerViewId] || null) : value }));
   const [noteDraft, setNoteDraft] = useState('');
   const [detailsBackTab, setDetailsBackTab] = useState('history');
   const isSessionActive = !!sessionStartedAt;
@@ -563,6 +590,12 @@ export default function App() {
     return Array.from(names).sort();
   }, [gamesHistory, sessionPlayers]);
 
+  const ledgerGamesHistory = useMemo(() => ledgerViewId === 'combined' ? gamesHistory : gamesHistory.filter(g => (g.ledgerIds || ['main']).includes(ledgerViewId)), [gamesHistory, ledgerViewId]);
+  const ledgerSettlements = useMemo(() => settlements.filter(tx => {
+    if (tx.gameId) return ledgerViewId === 'combined' || ledgerGamesHistory.some(g => g.id === tx.gameId);
+    return ledgerViewId === 'combined' || (tx.ledgerId || 'main') === ledgerViewId;
+  }), [settlements, ledgerViewId, ledgerGamesHistory]);
+
   const masterLedger = useMemo(() => {
     const stats = {};
     roster.forEach(p => {
@@ -589,6 +622,24 @@ export default function App() {
       id: stats[name].id
     })).sort((a, b) => b.net - a.net);
   }, [gamesHistory, roster, settlements]);
+
+  const ledgerMaster = useMemo(() => {
+    const stats = {};
+    roster.forEach(p => { stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: true, id: p.id }; });
+    ledgerGamesHistory.forEach(game => (game.players || []).forEach(p => {
+      if (!stats[p.name]) stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: false, id: p.id || generateId() };
+      stats[p.name].net += p.net || 0;
+      stats[p.name].gamesPlayed += 1;
+    }));
+    ledgerSettlements.forEach(tx => {
+      if (stats[tx.from]) stats[tx.from].net += tx.amount;
+      if (stats[tx.to]) stats[tx.to].net -= tx.amount;
+    });
+    return Object.keys(stats).map(name => ({ name, net: stats[name].net, gamesPlayed: stats[name].gamesPlayed, inRoster: stats[name].inRoster, id: stats[name].id })).sort((a, b) => b.net - a.net);
+  }, [ledgerGamesHistory, roster, ledgerSettlements]);
+  const ledgerPayouts = useMemo(() => calculateSimplifiedPayouts(ledgerMaster), [ledgerMaster, roundTo]);
+  const ledgerBalanceKey = useMemo(() => ledgerMaster.map(p => `${p.name}:${round2(p.net)}`).sort().join('|'), [ledgerMaster]);
+  const ledgerCustomActive = !!(ledgerPlan && ledgerPlan.key === ledgerBalanceKey);
 
   const masterPayouts = useMemo(() => {
     return calculateSimplifiedPayouts(masterLedger);
@@ -636,9 +687,18 @@ export default function App() {
         return fallback;
       }
     };
-    setGamesHistory(load('pokerTracker_games', []));
+    const normalized = normalizeLedgerData(load('pokerTracker_games', []), load('pokerTracker_ledgers', null));
+    setLedgers(normalized.ledgers);
+    setGamesHistory(normalized.games);
+    try {
+      localStorage.setItem('pokerTracker_games', JSON.stringify(normalized.games));
+      localStorage.setItem('pokerTracker_ledgers', JSON.stringify(normalized.ledgers));
+    } catch (e) {}
     setRoster(load('pokerTracker_roster', []));
-    setSettlements(load('pokerTracker_settlements', []));
+    const loadedSettlements = load('pokerTracker_settlements', []).map(tx => tx.gameId ? tx : { ...tx, ledgerId: tx.ledgerId || 'main' });
+    setSettlements(loadedSettlements);
+    try { localStorage.setItem('pokerTracker_settlements', JSON.stringify(loadedSettlements)); } catch (e) {}
+    setLedgerPlans(load('pokerTracker_ledgerPlans', (() => { const old = load('pokerTracker_ledgerPlan', null); return old ? { main: old } : {}; })()));
     setIsLoading(false);
   }, []);
 
@@ -656,19 +716,16 @@ export default function App() {
     } catch (e) {}
   }, [sessionStartedAt, sessionPlayers, sessionLogs, buyInValue, chipRatio, calculatedPayouts, sessionNotes]);
 
-  // --- Custom ledger plan: save it, and drop it if balances change underneath it ---
+  // --- Save a separate editable settlement plan for each ledger. ---
   useEffect(() => {
-    try {
-      if (ledgerPlan) localStorage.setItem('pokerTracker_ledgerPlan', JSON.stringify(ledgerPlan));
-      else localStorage.removeItem('pokerTracker_ledgerPlan');
-    } catch (e) {}
-  }, [ledgerPlan]);
+    try { localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(ledgerPlans)); } catch (e) {}
+  }, [ledgerPlans]);
   useEffect(() => {
-    if (ledgerPlan && ledgerPlan.key !== balanceKey) {
+    if (ledgerPlan && ledgerPlan.key !== ledgerBalanceKey) {
       setLedgerPlan(null);
       showToast('Balances changed, so your custom plan was reset');
     }
-  }, [balanceKey, ledgerPlan]);
+  }, [ledgerBalanceKey, ledgerPlan]);
 
   // --- Keep the screen on during a live session ---
   useEffect(() => {
@@ -734,7 +791,8 @@ export default function App() {
   };
 
   const handleSettlePayment = (from, to, amount, meta = {}) => {
-    const newTx = { id: generateId(), date: new Date().toISOString(), from, to, amount, ...meta };
+    const ledgerMeta = meta.source === 'ledger' ? { ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId } : {};
+    const newTx = { id: generateId(), date: new Date().toISOString(), from, to, amount, ...ledgerMeta, ...meta };
     const updated = [newTx, ...settlements];
     setSettlements(updated);
     localStorage.setItem('pokerTracker_settlements', JSON.stringify(updated));
@@ -992,7 +1050,8 @@ export default function App() {
     };
 
     try {
-      const gameWithId = { ...newGame, id: generateId() };
+      const nextNumber = gamesHistory.reduce((max, g) => Math.max(max, Number(g.gameNumber) || 0), 0) + 1;
+      const gameWithId = { ...newGame, id: generateId(), gameNumber: nextNumber, ledgerIds: [ledgerViewId !== 'combined' ? ledgerViewId : 'main'] };
       const updatedHistory = [gameWithId, ...gamesHistory];
       setGamesHistory(updatedHistory);
       localStorage.setItem('pokerTracker_games', JSON.stringify(updatedHistory));
@@ -1019,6 +1078,24 @@ export default function App() {
     setSessionStartedAt(null);
     setSessionNotes('');
     setActiveTab('home');
+  };
+
+  const toggleGameLedger = (game, ledgerId) => {
+    const current = game.ledgerIds || ['main'];
+    const next = current.includes(ledgerId) ? current.filter(id => id !== ledgerId) : [...current, ledgerId];
+    if (!next.length) { showToast('A game must belong to at least one ledger'); return; }
+    updateGame({ ...game, ledgerIds: next });
+    showToast('Game ledger assignment updated');
+  };
+  const createLedger = () => {
+    const name = window.prompt('Name this ledger');
+    if (!name || !name.trim()) return;
+    const id = `ledger-${generateId()}`;
+    const next = [...ledgers, { id, name: name.trim() }];
+    setLedgers(next);
+    try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(next)); } catch (e) {}
+    setLedgerViewId(id);
+    showToast(`Created ${name.trim()} ledger`);
   };
 
   const handleDeleteGame = (gameId) => {
@@ -1078,7 +1155,7 @@ export default function App() {
 
   const buildBackup = () => JSON.stringify({
     app: 'StackSettler', version: 1, exportedAt: new Date().toISOString(),
-    games: gamesHistory, roster: roster, settlements: settlements, ledgerPlan: ledgerPlan,
+    games: gamesHistory, roster: roster, settlements: settlements, ledgers: ledgers, ledgerPlans: ledgerPlans, ledgerPlan: ledgerPlans.main || null,
     settings: { currency: activeCurrency, roundTo: settleRound, keepAwake: keepAwake, defaultBuyInValue, defaultChipRatio }
   });
   const buildCsv = () => {
@@ -1150,9 +1227,9 @@ export default function App() {
   };
   const restoreBackup = (text) => {
     let data;
-    const normalized = String(text || '').replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    try { data = JSON.parse(normalized); } catch (e) {
-      const recovered = recoverTruncatedBackup(normalized);
+    const cleanedBackupText = String(text || '').replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { data = JSON.parse(cleanedBackupText); } catch (e) {
+      const recovered = recoverTruncatedBackup(cleanedBackupText);
       if (recovered) {
         const partialGameCount = recovered.recoveredPartialGameCount || 0;
         setConfirmModal({
@@ -1169,12 +1246,15 @@ export default function App() {
       return;
     }
     if (!data || data.app !== 'StackSettler' || !Array.isArray(data.games)) { showToast('This is not a StackSettler backup'); return; }
-    setGamesHistory(data.games);
-    try { localStorage.setItem('pokerTracker_games', JSON.stringify(data.games)); } catch (e) {}
+    const importedLedgerData = normalizeLedgerData(data.games, data.ledgers || null);
+    setLedgers(importedLedgerData.ledgers);
+    try { localStorage.setItem('pokerTracker_ledgers', JSON.stringify(importedLedgerData.ledgers)); } catch (e) {}
+    setGamesHistory(importedLedgerData.games);
+    try { localStorage.setItem('pokerTracker_games', JSON.stringify(importedLedgerData.games)); } catch (e) {}
     const r = Array.isArray(data.roster) ? data.roster : [];
     setRoster(r); saveRoster(r);
     persistSettlements(Array.isArray(data.settlements) ? data.settlements : []);
-    setLedgerPlan(data.ledgerPlan || null);
+    setLedgerPlans(data.ledgerPlans || (data.ledgerPlan ? { main: data.ledgerPlan } : {}));
     if (data.settings) {
       if (data.settings.currency) changeCurrency(data.settings.currency);
       if (typeof data.settings.roundTo === 'number') changeRound(data.settings.roundTo);
@@ -1253,14 +1333,14 @@ export default function App() {
   const rowsFromPayouts = (list) => (list || []).map((tx, idx) => ({ id: gamePayoutId(tx, idx), from: tx.from, to: tx.to, amount: String(tx.amount) }));
   const planContext = (pe) => {
     if (!pe) return { names: [], nets: [] };
-    if (pe.kind === 'ledger') return { names: masterLedger.map(p => p.name), nets: masterLedger.map(p => ({ name: p.name, net: p.net })) };
+    if (pe.kind === 'ledger') return { names: ledgerMaster.map(p => p.name), nets: ledgerMaster.map(p => ({ name: p.name, net: p.net })) };
     if (pe.kind === 'session') return { names: sessionPlayers.map(p => p.name), nets: sessionPlayers.map(p => ({ name: p.name, net: p.net })) };
     const g = gamesHistory.find(x => x.id === pe.gameId);
     const ps = g ? (g.players || []) : [];
     return { names: ps.map(p => p.name), nets: ps.map(p => ({ name: p.name, net: p.net })) };
   };
   const openPlanEditor = (g) => setPlanEdit({ kind: 'game', gameId: g.id, rows: rowsFromPayouts(g.payouts) });
-  const openLedgerPlanEditor = () => setPlanEdit({ kind: 'ledger', rows: rowsFromPayouts(customLedgerActive ? ledgerPlan.rows : masterPayouts) });
+  const openLedgerPlanEditor = () => setPlanEdit({ kind: 'ledger', rows: rowsFromPayouts(ledgerCustomActive ? ledgerPlan.rows : ledgerPayouts) });
   const openSessionPlanEditor = () => setPlanEdit({ kind: 'session', rows: rowsFromPayouts(calculatedPayouts) });
   const setPlanRow = (idx, patch) => setPlanEdit(prev => {
     const nextRows = prev.rows.map((r, i) => i === idx ? { ...r, ...patch } : r);
@@ -1293,7 +1373,7 @@ export default function App() {
   const savePlanEdit = () => {
     const rows = planEdit.rows.map(r => ({ id: r.id, from: r.from, to: r.to, amount: round2(Number(r.amount)) }));
     if (planEdit.kind === 'ledger') {
-      setLedgerPlan(rows.length ? { key: balanceKey, rows } : null);
+      setLedgerPlan(rows.length ? { key: ledgerBalanceKey, rows } : null);
     } else if (planEdit.kind === 'session') {
       setCalculatedPayouts(rows);
     } else {
@@ -1315,7 +1395,7 @@ export default function App() {
     showToast('Plan updated');
   };
   const clearRemainingLedgerBalances = () => {
-    const rows = calculateSimplifiedPayouts(masterLedger, 0).filter(tx => tx.amount > EPS);
+    const rows = calculateSimplifiedPayouts(ledgerMaster, 0).filter(tx => tx.amount > EPS);
     if (!rows.length) { showToast('No remaining ledger balances to clear'); return; }
     const total = round2(rows.reduce((sum, tx) => sum + tx.amount, 0));
     setConfirmModal({
@@ -1324,7 +1404,7 @@ export default function App() {
       confirmLabel: 'Clear balances',
       onConfirm: () => {
         const date = new Date().toISOString();
-        const clears = rows.map(tx => ({ ...tx, id: generateId(), date, type: 'balance-clear' }));
+        const clears = rows.map(tx => ({ ...tx, id: generateId(), date, type: 'balance-clear', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId }));
         persistSettlements([...clears, ...settlements]);
         setLedgerPlan(null);
         showToast('Remaining ledger balances cleared');
@@ -1334,11 +1414,11 @@ export default function App() {
 
   const settleLedgerRow = (tx) => {
     confirmPayments([tx], () => {
-      handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'ledger' });
-      if (customLedgerActive) {
+      handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'ledger', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId });
+      if (ledgerCustomActive) {
         const rows = ledgerPlan.rows.filter(r => r.id !== tx.id);
         const nets = {};
-        masterLedger.forEach(p => { nets[p.name] = p.net; });
+        ledgerMaster.forEach(p => { nets[p.name] = p.net; });
         if (nets[tx.from] !== undefined) nets[tx.from] += tx.amount;
         if (nets[tx.to] !== undefined) nets[tx.to] -= tx.amount;
         const key = Object.keys(nets).map(n => `${n}:${round2(nets[n])}`).sort().join('|');
@@ -1377,7 +1457,7 @@ export default function App() {
     if (!paymentSheet.from || !paymentSheet.to || paymentSheet.from === paymentSheet.to || !(amt > 0)) return;
     const pay = { from: paymentSheet.from, to: paymentSheet.to, amount: amt };
     setPaymentSheet(null);
-    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { source: 'game', gameId: paymentSheet.gameId } : { source: 'ledger' }); showToast('Payment recorded'); });
+    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { source: 'game', gameId: paymentSheet.gameId } : { source: 'ledger', ledgerId: ledgerViewId === 'combined' ? 'main' : ledgerViewId }); showToast('Payment recorded'); });
   };
 
   // --- Sheets ---
@@ -2009,7 +2089,7 @@ export default function App() {
             return (
               <div key={game.id} className="bg-slate-800 rounded-xl border border-slate-700 p-5 hover:border-indigo-500/50 transition-colors cursor-pointer flex items-center justify-between gap-3" onClick={() => { setSelectedGame(game); setDetailsBackTab('history'); setActiveTab('details'); }}>
                 <div>
-                  <div className="text-white font-semibold mb-1">{formatDate(game.date)}</div>
+                  <div className="text-white font-semibold mb-1">Game #{game.gameNumber || '—'} · {formatDate(game.date)}</div>
                   <div className="text-slate-400 text-sm flex flex-wrap items-center gap-y-1">
                     <span className="flex items-center"><Users size={14} className="mr-1.5" /> {game.players?.length || 0} Players</span>
                     <span className="mx-3">•</span><span>Pot: {formatCurrency(game.totalPot)}</span>
@@ -2374,13 +2454,25 @@ export default function App() {
   };
 
   const renderLedger = () => {
-    const owing = masterLedger.filter(p => Math.abs(p.net) > 0.009);
-    const planRows = customLedgerActive ? ledgerPlan.rows : masterPayouts;
+    const owing = ledgerMaster.filter(p => Math.abs(p.net) > 0.009);
+    const planRows = ledgerCustomActive ? ledgerPlan.rows : ledgerPayouts;
     return (
     <div className="max-w-4xl mx-auto animation-fade-in space-y-4">
       <div>
-        <h2 className="text-2xl font-bold text-white">Active Ledger & Dues</h2>
-        <p className="text-sm text-slate-500 mt-1">Combined across all games. Decide who pays whom, then mark payments as they happen.</p>
+        <h2 className="text-2xl font-bold text-white">Ledgers & Dues</h2>
+        <p className="text-sm text-slate-500 mt-1">Balances and payment plans are separate by ledger. Combined counts each game only once.</p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          <button onClick={() => setLedgerViewId('combined')} className={`px-3 py-2 rounded-lg text-sm font-semibold ${ledgerViewId === 'combined' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>Combined</button>
+          {ledgers.map(l => <button key={l.id} onClick={() => setLedgerViewId(l.id)} className={`px-3 py-2 rounded-lg text-sm font-semibold ${ledgerViewId === l.id ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{l.name}</button>)}
+          <button onClick={createLedger} className="px-3 py-2 rounded-lg text-sm font-semibold border border-slate-600 text-slate-300">+ New ledger</button>
+        </div>
+        <div className="text-xs text-slate-500 mt-2">{ledgerViewId === 'combined' ? gamesHistory.length : ledgerGamesHistory.length} games in this view</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+          <StatTile label="Games" value={ledgerGamesHistory.length} />
+          <StatTile label="Total pot" value={formatCurrency(ledgerGamesHistory.reduce((sum, g) => sum + (g.totalPot || 0), 0))} />
+          <StatTile label="Players" value={new Set(ledgerGamesHistory.flatMap(g => (g.players || []).map(p => p.name))).size} />
+          <StatTile label="Recorded payments" value={ledgerSettlements.filter(tx => tx.type !== 'balance-clear').length} />
+        </div>
       </div>
       <div className="flex gap-2">
         <button onClick={openLedgerPlanEditor} className="flex-1 h-11 bg-indigo-600 text-white font-bold rounded-xl flex items-center justify-center text-sm"><Pencil size={16} className="mr-1.5" /> Edit who pays who</button>
@@ -2407,10 +2499,10 @@ export default function App() {
       <div className="bg-slate-800 rounded-2xl border border-slate-700 shadow-xl overflow-hidden flex flex-col">
         <div className="p-4 border-b border-slate-700 flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-white font-bold">{customLedgerActive ? 'Your plan' : 'Suggested payments'}</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{customLedgerActive ? 'You changed who pays whom.' : (roundTo > 0 ? `Debts are rounded down to the nearest ${roundTo}. Change this in Settings.` : 'Exact amounts, no rounding.')}</p>
+            <h3 className="text-white font-bold">{ledgerCustomActive ? 'Your plan' : 'Suggested payments'}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{ledgerCustomActive ? 'You changed who pays whom.' : (roundTo > 0 ? `Debts are rounded down to the nearest ${roundTo}. Change this in Settings.` : 'Exact amounts, no rounding.')}</p>
           </div>
-          {customLedgerActive && <button onClick={() => setLedgerPlan(null)} className="text-indigo-400 text-xs font-semibold shrink-0 mt-0.5">Reset to suggested</button>}
+          {ledgerCustomActive && <button onClick={() => setLedgerPlan(null)} className="text-indigo-400 text-xs font-semibold shrink-0 mt-0.5">Reset to suggested</button>}
         </div>
         <div className="p-4 overflow-y-auto bg-slate-900/20">
           {planRows.length === 0 ? (
@@ -2491,7 +2583,7 @@ export default function App() {
         <div className="bg-slate-800 rounded-2xl border border-slate-700 shadow-xl overflow-hidden">
           <div className="p-5 bg-slate-900/30 flex flex-col gap-4">
             <div>
-              <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">Game session</div>
+              <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">Game #{g.gameNumber || '—'} · ID {g.id}</div>
               <h2 className="text-2xl font-extrabold text-white">{formatDate(g.date)}</h2>
               {g.startedAt && <p className="text-sm text-slate-500 mt-2">Started {formatTime(g.startedAt)} · Ended {formatTime(g.endedAt || g.date)}</p>}
             </div>
@@ -2597,6 +2689,14 @@ export default function App() {
               </>
             )}
           </div>
+        </div>
+
+        <div className="bg-slate-800 rounded-2xl border border-slate-700 p-5">
+          <h3 className="text-white font-bold mb-3">Assigned ledgers</h3>
+          <div className="flex flex-wrap gap-2">
+            {ledgers.map(l => <button key={l.id} onClick={() => toggleGameLedger(g, l.id)} className={`px-3 py-2 rounded-lg text-sm font-semibold border ${(g.ledgerIds || ['main']).includes(l.id) ? 'bg-indigo-600/20 border-indigo-400 text-indigo-300' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>{(g.ledgerIds || ['main']).includes(l.id) ? '✓ ' : ''}{l.name}</button>)}
+          </div>
+          <p className="text-xs text-slate-500 mt-2">A game assigned to multiple ledgers contributes its full result to each. Combined counts it once.</p>
         </div>
 
         <div className="bg-slate-800 rounded-2xl border border-slate-700 p-5">
@@ -2765,7 +2865,7 @@ export default function App() {
     if (currentTab === 'details') { setActiveTab(detailsBackTab || 'history'); return true; }
     if (currentTab === 'playerDetail') { setActiveTab('playerStats'); return true; }
     if (currentTab === 'playerStats') { setActiveTab(statsBackTab || 'players'); return true; }
-    if (currentTab === 'ledger' || currentTab === 'archive') { setMoreOpen(true); setActiveTab('home'); return true; }
+    if (currentTab === 'archive') { setMoreOpen(true); setActiveTab('home'); return true; }
     if (currentTab !== 'home') { setMoreOpen(false); setActiveTab('home'); return true; }
     return false;
   };
@@ -2809,14 +2909,14 @@ export default function App() {
 
   const tabItems = [
     { key: 'home', label: 'Home', Icon: Home },
-    ...(isSessionActive ? [{ key: 'session', label: 'Live', Icon: Activity }] : []),
-    { key: 'players', label: 'Players', Icon: Users },
     { key: 'rankings', label: 'Rankings', Icon: Trophy },
     { key: 'history', label: 'History', Icon: History },
+    { key: 'ledger', label: 'Ledger', Icon: Scale },
+    ...(isSessionActive ? [{ key: 'session', label: 'Live', Icon: Activity }] : []),
     { key: 'more', label: 'More', Icon: Menu }
   ];
   const pageTitles = { home: 'Home', session: 'Live session', players: 'Players', playerStats: 'Player stats', playerDetail: 'Player history', rankings: 'Rankings', ledger: 'Ledger', history: 'History', details: 'Game', archive: 'Archive' };
-  const moreActive = moreOpen || currentTab === 'ledger' || currentTab === 'archive';
+  const moreActive = moreOpen || currentTab === 'archive' || currentTab === 'players' || currentTab === 'playerStats' || currentTab === 'playerDetail';
 
   return (
     <div className="min-h-screen bg-[#15161e] text-slate-300 font-sans">
@@ -2860,7 +2960,7 @@ export default function App() {
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end" onClick={() => setMoreOpen(false)}>
           <div className="bg-slate-800 border-t border-slate-700 rounded-t-3xl w-full max-w-xl mx-auto p-4 sheet" onClick={(e) => e.stopPropagation()}>
             <div className="w-10 h-1 bg-slate-600 rounded-full mx-auto mb-4" />
-            {[{ key: 'ledger', label: 'Ledger', Icon: Scale }, { key: 'archive', label: 'Archive', Icon: Archive }, { key: 'settings', label: 'Settings & backup', Icon: Settings }].map(({ key, label, Icon }) => (
+            {[{ key: 'players', label: 'Players', Icon: Users }, { key: 'archive', label: 'Archive', Icon: Archive }, { key: 'settings', label: 'Settings & backup', Icon: Settings }].map(({ key, label, Icon }) => (
               <button key={key} onClick={() => { setMoreOpen(false); if (key === 'settings') setSettingsOpen(true); else setActiveTab(key); }} className="w-full flex items-center p-4 rounded-xl active:bg-slate-700/60 text-left">
                 <Icon size={22} className="text-indigo-400 mr-4" />
                 <span className="flex-1 text-white font-medium">{label}</span>
