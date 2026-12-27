@@ -1,5 +1,5 @@
 {
-  "appId": "com.stacksettler.tracker",
+  "appId": "com.stacksettler.tracker.migration",
   "appName": "StackSettler",
   "webDir": "dist"
 }

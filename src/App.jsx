@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { 
   Users, History, Plus, DollarSign, ArrowRight, Save, 
@@ -508,6 +508,8 @@ export default function App() {
   const [currency, setCurrency] = useState(activeCurrency);
   const [roundTo, setRoundTo] = useState(settleRound);
   const [keepAwake, setKeepAwake] = useState(readSetting('pokerTracker_keepAwake', '1') === '1');
+  const [defaultBuyInValue, setDefaultBuyInValue] = useState(() => Number(readSetting('pokerTracker_defaultBuyInValue', '100')) || 100);
+  const [defaultChipRatio, setDefaultChipRatio] = useState(() => Number(readSetting('pokerTracker_defaultChipRatio', '5')) || 5);
   const [sessionNotes, setSessionNotes] = useState(restored && restored.notes ? restored.notes : '');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [backupText, setBackupText] = useState('');
@@ -525,8 +527,8 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Active Session State
-  const [buyInValue, setBuyInValue] = useState(restored && restored.buyInValue !== undefined ? restored.buyInValue : 20);
-  const [chipRatio, setChipRatio] = useState(restored && restored.chipRatio !== undefined ? restored.chipRatio : 100);
+  const [buyInValue, setBuyInValue] = useState(restored && restored.buyInValue !== undefined ? restored.buyInValue : Number(readSetting('pokerTracker_defaultBuyInValue', '100')) || 100);
+  const [chipRatio, setChipRatio] = useState(restored && restored.chipRatio !== undefined ? restored.chipRatio : Number(readSetting('pokerTracker_defaultChipRatio', '5')) || 5);
   const [sessionLogs, setSessionLogs] = useState(restored && Array.isArray(restored.logs) ? restored.logs.map(l => ({ ...l, time: new Date(l.time) })) : []);
   
   const [cashOutModal, setCashOutModal] = useState({ isOpen: false, playerId: null, chipCount: '' });
@@ -751,6 +753,9 @@ export default function App() {
     }));
     
     setSessionPlayers(initialSession);
+    // Each new game starts with the saved defaults; changing them never alters an old game.
+    setBuyInValue(defaultBuyInValue);
+    setChipRatio(defaultChipRatio);
     setSessionLogs([]);
     setCalculatedPayouts(null);
     setSessionStartedAt(new Date().toISOString());
@@ -1059,11 +1064,21 @@ export default function App() {
     try { localStorage.setItem('pokerTracker_keepAwake', val ? '1' : '0'); } catch (e) {}
     setKeepAwake(val);
   };
+  const changeDefaultBuyIn = (val) => {
+    const next = Math.max(1, Number(val) || 100);
+    try { localStorage.setItem('pokerTracker_defaultBuyInValue', String(next)); } catch (e) {}
+    setDefaultBuyInValue(next);
+  };
+  const changeDefaultChipRatio = (val) => {
+    const next = Math.max(1, Number(val) || 5);
+    try { localStorage.setItem('pokerTracker_defaultChipRatio', String(next)); } catch (e) {}
+    setDefaultChipRatio(next);
+  };
 
   const buildBackup = () => JSON.stringify({
     app: 'StackSettler', version: 1, exportedAt: new Date().toISOString(),
     games: gamesHistory, roster: roster, settlements: settlements, ledgerPlan: ledgerPlan,
-    settings: { currency: activeCurrency, roundTo: settleRound, keepAwake: keepAwake }
+    settings: { currency: activeCurrency, roundTo: settleRound, keepAwake: keepAwake, defaultBuyInValue, defaultChipRatio }
   });
   const buildCsv = () => {
     const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
@@ -1086,12 +1101,32 @@ export default function App() {
       try {
         // Write the complete export to app cache, then share its content URI.
         // Android's system share sheet lets the user save it to Files, Drive, etc.
-        await Filesystem.writeFile({ path: filename, data: text, directory: Directory.Cache });
-        const file = await Filesystem.getUri({ path: filename, directory: Directory.Cache });
+        // Write as explicit UTF-8, then read the file back before sharing it.
+        // This prevents Android from sharing a tiny/empty file if the write was corrupted.
+        const written = await Filesystem.writeFile({
+          path: filename,
+          data: text,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8,
+          recursive: true
+        });
+        const verified = await Filesystem.readFile({
+          path: filename,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8
+        });
+        if (verified.data !== text) {
+          throw new Error('Export verification failed: saved file does not match the backup data.');
+        }
+        const fileUri = written.uri || (await Filesystem.getUri({
+          path: filename,
+          directory: Directory.Cache
+        })).uri;
+        if (!fileUri) throw new Error('Android did not return a file URI for the export.');
         await Share.share({
           title: filename,
           text: kind === 'json' ? 'StackSettler data backup' : 'StackSettler game history export',
-          files: [file.uri],
+          files: [fileUri],
           dialogTitle: 'Save or share export'
         });
         setBackupText('');
@@ -1143,6 +1178,8 @@ export default function App() {
       if (data.settings.currency) changeCurrency(data.settings.currency);
       if (typeof data.settings.roundTo === 'number') changeRound(data.settings.roundTo);
       if (typeof data.settings.keepAwake === 'boolean') changeKeepAwake(data.settings.keepAwake);
+      if (Number(data.settings.defaultBuyInValue) > 0) changeDefaultBuyIn(Number(data.settings.defaultBuyInValue));
+      if (Number(data.settings.defaultChipRatio) > 0) changeDefaultChipRatio(Number(data.settings.defaultChipRatio));
     }
     setRestoreText('');
     showToast(`Restored ${data.games.length} games`);
@@ -1494,6 +1531,20 @@ export default function App() {
               {CURRENCIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </select>
           </label>
+          <div>
+            <div className="text-xs uppercase tracking-wide text-slate-500 mb-2">Defaults for new games</div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-xs text-slate-400 mb-1">Buy-in ({currencySymbol()})</span>
+                <input type="number" inputMode="decimal" min="1" value={defaultBuyInValue} onChange={(e) => changeDefaultBuyIn(e.target.value)} className={INPUT_CLS} />
+              </label>
+              <label className="block">
+                <span className="block text-xs text-slate-400 mb-1">Chips per {currencySymbol()}1</span>
+                <input type="number" inputMode="numeric" min="1" value={defaultChipRatio} onChange={(e) => changeDefaultChipRatio(e.target.value)} className={INPUT_CLS} />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">These apply to newly created games only. Existing and active games keep their own values.</p>
+          </div>
           <label className="block">
             <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Round settlement debts down to</span>
             <select value={roundTo} onChange={(e) => changeRound(Number(e.target.value))} className={INPUT_CLS}>
@@ -2552,8 +2603,8 @@ export default function App() {
         )}
 
         {newGameModal.isOpen && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4">
-            <div className="bg-slate-800 border border-slate-700 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 w-full sm:max-w-md tall-sheet sheet">
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto overscroll-contain">
+            <div className="bg-slate-800 border border-slate-700 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 w-full sm:max-w-md tall-sheet sheet shrink-0">
               <div className="flex justify-between mb-4 shrink-0"><h3 className="text-xl font-bold text-white">Select Players</h3><button onClick={() => setNewGameModal({isOpen: false, selectedPlayerIds: []})} className="text-slate-400"><X size={20} /></button></div>
               <form onSubmit={handleAddPlayerFromModal} className="flex gap-2 mb-4 shrink-0">
                 <input type="text" placeholder="Add a new player..." className="flex-1 bg-slate-900 border border-slate-600 rounded-lg py-2.5 px-3 text-white focus:outline-none focus:border-indigo-500" value={newGamePlayerInput} onChange={(e) => setNewGamePlayerInput(e.target.value)} />
@@ -2572,7 +2623,7 @@ export default function App() {
                   </label>
                 ))}
               </div>
-              <button onClick={submitNewGame} disabled={newGameModal.selectedPlayerIds.length === 0} className="w-full min-h-[58px] shrink-0 bg-[#6366f1] hover:bg-[#818cf8] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-extrabold py-4 px-4 rounded-xl shadow-lg shadow-indigo-950/40 ring-1 ring-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300 mb-[max(0.5rem,env(safe-area-inset-bottom))]">Start Game Session{newGameModal.selectedPlayerIds.length > 0 ? ` (${newGameModal.selectedPlayerIds.length} players)` : ''}</button>
+              <button onClick={submitNewGame} disabled={newGameModal.selectedPlayerIds.length === 0} className="w-full min-h-[58px] shrink-0 mt-2 bg-[#6366f1] hover:bg-[#818cf8] active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-extrabold py-4 px-4 rounded-xl shadow-lg shadow-indigo-950/40 ring-1 ring-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300">Start Game Session{newGameModal.selectedPlayerIds.length > 0 ? ` (${newGameModal.selectedPlayerIds.length} players)` : ''}</button>
             </div>
           </div>
         )}
