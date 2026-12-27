@@ -1224,15 +1224,15 @@ export default function App() {
     const pid = gamePayoutId(tx, idx);
     const ex = findGameSettlement(game.id, pid);
     if (ex) { handleDeleteSettlement(ex.id); return; }
-    confirmPayments([tx], () => handleSettlePayment(tx.from, tx.to, tx.amount, { gameId: game.id, payoutId: pid }));
+    confirmPayments([tx], () => handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'game', gameId: game.id, payoutId: pid }));
   };
   const settleAllGamePayouts = (game) => {
     const add = [];
     (game.payouts || []).forEach((tx, idx) => {
       const pid = gamePayoutId(tx, idx);
       const rs = rowState(game, idx);
-      if (rs.state === 'open') add.push({ id: generateId(), date: new Date().toISOString(), from: tx.from, to: tx.to, amount: tx.amount, gameId: game.id, payoutId: pid });
-      else if (rs.state === 'partial') add.push({ id: generateId(), date: new Date().toISOString(), from: tx.from, to: tx.to, amount: round2(tx.amount - rs.settledAmt), gameId: game.id, payoutId: pid });
+      if (rs.state === 'open') add.push({ id: generateId(), date: new Date().toISOString(), from: tx.from, to: tx.to, amount: tx.amount, source: 'game', gameId: game.id, payoutId: pid });
+      else if (rs.state === 'partial') add.push({ id: generateId(), date: new Date().toISOString(), from: tx.from, to: tx.to, amount: round2(tx.amount - rs.settledAmt), source: 'game', gameId: game.id, payoutId: pid });
     });
     if (add.length) confirmPayments(add, () => persistSettlements([...add, ...settlements]));
   };
@@ -1245,7 +1245,7 @@ export default function App() {
   const markRestPaid = (game, tx, idx, rest) => {
     const pid = gamePayoutId(tx, idx);
     const amount = round2(rest);
-    confirmPayments([{ from: tx.from, to: tx.to, amount }], () => handleSettlePayment(tx.from, tx.to, amount, { gameId: game.id, payoutId: pid }));
+    confirmPayments([{ from: tx.from, to: tx.to, amount }], () => handleSettlePayment(tx.from, tx.to, amount, { source: 'game', gameId: game.id, payoutId: pid }));
   };
   const undoAllGamePayouts = (game) => persistSettlements(settlements.filter(s => s.gameId !== game.id));
 
@@ -1334,7 +1334,7 @@ export default function App() {
 
   const settleLedgerRow = (tx) => {
     confirmPayments([tx], () => {
-      handleSettlePayment(tx.from, tx.to, tx.amount);
+      handleSettlePayment(tx.from, tx.to, tx.amount, { source: 'ledger' });
       if (customLedgerActive) {
         const rows = ledgerPlan.rows.filter(r => r.id !== tx.id);
         const nets = {};
@@ -1377,7 +1377,7 @@ export default function App() {
     if (!paymentSheet.from || !paymentSheet.to || paymentSheet.from === paymentSheet.to || !(amt > 0)) return;
     const pay = { from: paymentSheet.from, to: paymentSheet.to, amount: amt };
     setPaymentSheet(null);
-    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { gameId: paymentSheet.gameId } : {}); showToast('Payment recorded'); });
+    confirmPayments([pay], () => { handleSettlePayment(pay.from, pay.to, pay.amount, paymentSheet.gameId ? { source: 'game', gameId: paymentSheet.gameId } : { source: 'ledger' }); showToast('Payment recorded'); });
   };
 
   // --- Sheets ---
@@ -2081,6 +2081,10 @@ export default function App() {
     const ledger = masterLedger.find(p => p.name === selectedPlayer.name);
     const playerPaymentTotals = settlements.reduce((totals, tx) => {
       if (tx.type === 'balance-clear') return totals;
+      // Include Ledger payments only. Older records have no source field; historically,
+      // Ledger actions were the only settlement records without a gameId.
+      const isLedgerPayment = tx.source === 'ledger' || (!tx.source && !tx.gameId);
+      if (!isLedgerPayment) return totals;
       const amount = Number(tx.amount) || 0;
       if (tx.from === selectedPlayer.name) { totals.paid += amount; totals.paidCount += 1; }
       if (tx.to === selectedPlayer.name) { totals.received += amount; totals.receivedCount += 1; }
