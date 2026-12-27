@@ -601,7 +601,7 @@ export default function App() {
     roster.forEach(p => {
        stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: true, id: p.id };
     });
-    ledgerGamesHistory.forEach(game => {
+    gamesHistory.forEach(game => {
       game.players?.forEach(p => {
         if (!stats[p.name]) stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: false, id: p.id || generateId() };
         stats[p.name].net += p.net;
@@ -609,7 +609,7 @@ export default function App() {
       });
     });
     
-    ledgerSettlements.forEach(tx => {
+    settlements.forEach(tx => {
       if (stats[tx.from]) stats[tx.from].net += tx.amount;
       if (stats[tx.to]) stats[tx.to].net -= tx.amount;
     });
@@ -621,7 +621,25 @@ export default function App() {
       inRoster: stats[name].inRoster,
       id: stats[name].id
     })).sort((a, b) => b.net - a.net);
+  }, [gamesHistory, roster, settlements]);
+
+  const ledgerMaster = useMemo(() => {
+    const stats = {};
+    roster.forEach(p => { stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: true, id: p.id }; });
+    ledgerGamesHistory.forEach(game => (game.players || []).forEach(p => {
+      if (!stats[p.name]) stats[p.name] = { net: 0, gamesPlayed: 0, inRoster: false, id: p.id || generateId() };
+      stats[p.name].net += p.net || 0;
+      stats[p.name].gamesPlayed += 1;
+    }));
+    ledgerSettlements.forEach(tx => {
+      if (stats[tx.from]) stats[tx.from].net += tx.amount;
+      if (stats[tx.to]) stats[tx.to].net -= tx.amount;
+    });
+    return Object.keys(stats).map(name => ({ name, net: stats[name].net, gamesPlayed: stats[name].gamesPlayed, inRoster: stats[name].inRoster, id: stats[name].id })).sort((a, b) => b.net - a.net);
   }, [ledgerGamesHistory, roster, ledgerSettlements]);
+  const ledgerPayouts = useMemo(() => calculateSimplifiedPayouts(ledgerMaster), [ledgerMaster, roundTo]);
+  const ledgerBalanceKey = useMemo(() => ledgerMaster.map(p => `${p.name}:${round2(p.net)}`).sort().join('|'), [ledgerMaster]);
+  const ledgerCustomActive = !!(ledgerPlan && ledgerPlan.key === ledgerBalanceKey);
 
   const masterPayouts = useMemo(() => {
     return calculateSimplifiedPayouts(masterLedger);
@@ -633,7 +651,7 @@ export default function App() {
   const gameStates = useMemo(() => computeGameSettlementStates(gamesHistory, settlements), [gamesHistory, settlements]);
 
   // --- Player stats & rankings ---
-  const allStats = useMemo(() => masterLedger.map(p => ({ ...computePlayerStats(ledgerGamesHistory, p.name), inRoster: p.inRoster, id: p.id })), [masterLedger, ledgerGamesHistory]);
+  const allStats = useMemo(() => masterLedger.map(p => ({ ...computePlayerStats(gamesHistory, p.name), inRoster: p.inRoster, id: p.id })), [masterLedger, gamesHistory]);
   const statsByName = useMemo(() => { const m = {}; allStats.forEach(st => { m[st.name] = st; }); return m; }, [allStats]);
   const earningsRank = useMemo(() => {
     const r = {};
@@ -1315,14 +1333,14 @@ export default function App() {
   const rowsFromPayouts = (list) => (list || []).map((tx, idx) => ({ id: gamePayoutId(tx, idx), from: tx.from, to: tx.to, amount: String(tx.amount) }));
   const planContext = (pe) => {
     if (!pe) return { names: [], nets: [] };
-    if (pe.kind === 'ledger') return { names: masterLedger.map(p => p.name), nets: masterLedger.map(p => ({ name: p.name, net: p.net })) };
+    if (pe.kind === 'ledger') return { names: ledgerMaster.map(p => p.name), nets: ledgerMaster.map(p => ({ name: p.name, net: p.net })) };
     if (pe.kind === 'session') return { names: sessionPlayers.map(p => p.name), nets: sessionPlayers.map(p => ({ name: p.name, net: p.net })) };
     const g = gamesHistory.find(x => x.id === pe.gameId);
     const ps = g ? (g.players || []) : [];
     return { names: ps.map(p => p.name), nets: ps.map(p => ({ name: p.name, net: p.net })) };
   };
   const openPlanEditor = (g) => setPlanEdit({ kind: 'game', gameId: g.id, rows: rowsFromPayouts(g.payouts) });
-  const openLedgerPlanEditor = () => setPlanEdit({ kind: 'ledger', rows: rowsFromPayouts(customLedgerActive ? ledgerPlan.rows : masterPayouts) });
+  const openLedgerPlanEditor = () => setPlanEdit({ kind: 'ledger', rows: rowsFromPayouts(ledgerCustomActive ? ledgerPlan.rows : ledgerPayouts) });
   const openSessionPlanEditor = () => setPlanEdit({ kind: 'session', rows: rowsFromPayouts(calculatedPayouts) });
   const setPlanRow = (idx, patch) => setPlanEdit(prev => {
     const nextRows = prev.rows.map((r, i) => i === idx ? { ...r, ...patch } : r);
@@ -1355,7 +1373,7 @@ export default function App() {
   const savePlanEdit = () => {
     const rows = planEdit.rows.map(r => ({ id: r.id, from: r.from, to: r.to, amount: round2(Number(r.amount)) }));
     if (planEdit.kind === 'ledger') {
-      setLedgerPlan(rows.length ? { key: balanceKey, rows } : null);
+      setLedgerPlan(rows.length ? { key: ledgerBalanceKey, rows } : null);
     } else if (planEdit.kind === 'session') {
       setCalculatedPayouts(rows);
     } else {
@@ -1377,7 +1395,7 @@ export default function App() {
     showToast('Plan updated');
   };
   const clearRemainingLedgerBalances = () => {
-    const rows = calculateSimplifiedPayouts(masterLedger, 0).filter(tx => tx.amount > EPS);
+    const rows = calculateSimplifiedPayouts(ledgerMaster, 0).filter(tx => tx.amount > EPS);
     if (!rows.length) { showToast('No remaining ledger balances to clear'); return; }
     const total = round2(rows.reduce((sum, tx) => sum + tx.amount, 0));
     setConfirmModal({
@@ -1400,7 +1418,7 @@ export default function App() {
       if (customLedgerActive) {
         const rows = ledgerPlan.rows.filter(r => r.id !== tx.id);
         const nets = {};
-        masterLedger.forEach(p => { nets[p.name] = p.net; });
+        ledgerMaster.forEach(p => { nets[p.name] = p.net; });
         if (nets[tx.from] !== undefined) nets[tx.from] += tx.amount;
         if (nets[tx.to] !== undefined) nets[tx.to] -= tx.amount;
         const key = Object.keys(nets).map(n => `${n}:${round2(nets[n])}`).sort().join('|');
@@ -2436,8 +2454,8 @@ export default function App() {
   };
 
   const renderLedger = () => {
-    const owing = masterLedger.filter(p => Math.abs(p.net) > 0.009);
-    const planRows = customLedgerActive ? ledgerPlan.rows : masterPayouts;
+    const owing = ledgerMaster.filter(p => Math.abs(p.net) > 0.009);
+    const planRows = ledgerCustomActive ? ledgerPlan.rows : ledgerPayouts;
     return (
     <div className="max-w-4xl mx-auto animation-fade-in space-y-4">
       <div>
@@ -2475,10 +2493,10 @@ export default function App() {
       <div className="bg-slate-800 rounded-2xl border border-slate-700 shadow-xl overflow-hidden flex flex-col">
         <div className="p-4 border-b border-slate-700 flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-white font-bold">{customLedgerActive ? 'Your plan' : 'Suggested payments'}</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{customLedgerActive ? 'You changed who pays whom.' : (roundTo > 0 ? `Debts are rounded down to the nearest ${roundTo}. Change this in Settings.` : 'Exact amounts, no rounding.')}</p>
+            <h3 className="text-white font-bold">{ledgerCustomActive ? 'Your plan' : 'Suggested payments'}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{ledgerCustomActive ? 'You changed who pays whom.' : (roundTo > 0 ? `Debts are rounded down to the nearest ${roundTo}. Change this in Settings.` : 'Exact amounts, no rounding.')}</p>
           </div>
-          {customLedgerActive && <button onClick={() => setLedgerPlan(null)} className="text-indigo-400 text-xs font-semibold shrink-0 mt-0.5">Reset to suggested</button>}
+          {ledgerCustomActive && <button onClick={() => setLedgerPlan(null)} className="text-indigo-400 text-xs font-semibold shrink-0 mt-0.5">Reset to suggested</button>}
         </div>
         <div className="p-4 overflow-y-auto bg-slate-900/20">
           {planRows.length === 0 ? (
