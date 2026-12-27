@@ -508,6 +508,8 @@ export default function App() {
   const [currency, setCurrency] = useState(activeCurrency);
   const [roundTo, setRoundTo] = useState(settleRound);
   const [keepAwake, setKeepAwake] = useState(readSetting('pokerTracker_keepAwake', '1') === '1');
+  const [defaultBuyInValue, setDefaultBuyInValue] = useState(() => Number(readSetting('pokerTracker_defaultBuyInValue', '100')) || 100);
+  const [defaultChipRatio, setDefaultChipRatio] = useState(() => Number(readSetting('pokerTracker_defaultChipRatio', '5')) || 5);
   const [sessionNotes, setSessionNotes] = useState(restored && restored.notes ? restored.notes : '');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [backupText, setBackupText] = useState('');
@@ -525,8 +527,8 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Active Session State
-  const [buyInValue, setBuyInValue] = useState(restored && restored.buyInValue !== undefined ? restored.buyInValue : 20);
-  const [chipRatio, setChipRatio] = useState(restored && restored.chipRatio !== undefined ? restored.chipRatio : 100);
+  const [buyInValue, setBuyInValue] = useState(restored && restored.buyInValue !== undefined ? restored.buyInValue : Number(readSetting('pokerTracker_defaultBuyInValue', '100')) || 100);
+  const [chipRatio, setChipRatio] = useState(restored && restored.chipRatio !== undefined ? restored.chipRatio : Number(readSetting('pokerTracker_defaultChipRatio', '5')) || 5);
   const [sessionLogs, setSessionLogs] = useState(restored && Array.isArray(restored.logs) ? restored.logs.map(l => ({ ...l, time: new Date(l.time) })) : []);
   
   const [cashOutModal, setCashOutModal] = useState({ isOpen: false, playerId: null, chipCount: '' });
@@ -751,6 +753,9 @@ export default function App() {
     }));
     
     setSessionPlayers(initialSession);
+    // Each new game starts with the saved defaults; changing them never alters an old game.
+    setBuyInValue(defaultBuyInValue);
+    setChipRatio(defaultChipRatio);
     setSessionLogs([]);
     setCalculatedPayouts(null);
     setSessionStartedAt(new Date().toISOString());
@@ -1059,11 +1064,21 @@ export default function App() {
     try { localStorage.setItem('pokerTracker_keepAwake', val ? '1' : '0'); } catch (e) {}
     setKeepAwake(val);
   };
+  const changeDefaultBuyIn = (val) => {
+    const next = Math.max(1, Number(val) || 100);
+    try { localStorage.setItem('pokerTracker_defaultBuyInValue', String(next)); } catch (e) {}
+    setDefaultBuyInValue(next);
+  };
+  const changeDefaultChipRatio = (val) => {
+    const next = Math.max(1, Number(val) || 5);
+    try { localStorage.setItem('pokerTracker_defaultChipRatio', String(next)); } catch (e) {}
+    setDefaultChipRatio(next);
+  };
 
   const buildBackup = () => JSON.stringify({
     app: 'StackSettler', version: 1, exportedAt: new Date().toISOString(),
     games: gamesHistory, roster: roster, settlements: settlements, ledgerPlan: ledgerPlan,
-    settings: { currency: activeCurrency, roundTo: settleRound, keepAwake: keepAwake }
+    settings: { currency: activeCurrency, roundTo: settleRound, keepAwake: keepAwake, defaultBuyInValue, defaultChipRatio }
   });
   const buildCsv = () => {
     const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
@@ -1163,6 +1178,8 @@ export default function App() {
       if (data.settings.currency) changeCurrency(data.settings.currency);
       if (typeof data.settings.roundTo === 'number') changeRound(data.settings.roundTo);
       if (typeof data.settings.keepAwake === 'boolean') changeKeepAwake(data.settings.keepAwake);
+      if (Number(data.settings.defaultBuyInValue) > 0) changeDefaultBuyIn(Number(data.settings.defaultBuyInValue));
+      if (Number(data.settings.defaultChipRatio) > 0) changeDefaultChipRatio(Number(data.settings.defaultChipRatio));
     }
     setRestoreText('');
     showToast(`Restored ${data.games.length} games`);
@@ -1514,6 +1531,20 @@ export default function App() {
               {CURRENCIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </select>
           </label>
+          <div>
+            <div className="text-xs uppercase tracking-wide text-slate-500 mb-2">Defaults for new games</div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-xs text-slate-400 mb-1">Buy-in ({currencySymbol()})</span>
+                <input type="number" inputMode="decimal" min="1" value={defaultBuyInValue} onChange={(e) => changeDefaultBuyIn(e.target.value)} className={INPUT_CLS} />
+              </label>
+              <label className="block">
+                <span className="block text-xs text-slate-400 mb-1">Chips per {currencySymbol()}1</span>
+                <input type="number" inputMode="numeric" min="1" value={defaultChipRatio} onChange={(e) => changeDefaultChipRatio(e.target.value)} className={INPUT_CLS} />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">These apply to newly created games only. Existing and active games keep their own values.</p>
+          </div>
           <label className="block">
             <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Round settlement debts down to</span>
             <select value={roundTo} onChange={(e) => changeRound(Number(e.target.value))} className={INPUT_CLS}>
