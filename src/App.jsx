@@ -2079,6 +2079,13 @@ export default function App() {
     if (!selectedPlayer) return null;
     const st = statsByName[selectedPlayer.name] || computePlayerStats(gamesHistory, selectedPlayer.name);
     const ledger = masterLedger.find(p => p.name === selectedPlayer.name);
+    const playerPaymentTotals = settlements.reduce((totals, tx) => {
+      if (tx.type === 'balance-clear') return totals;
+      const amount = Number(tx.amount) || 0;
+      if (tx.from === selectedPlayer.name) { totals.paid += amount; totals.paidCount += 1; }
+      if (tx.to === selectedPlayer.name) { totals.received += amount; totals.receivedCount += 1; }
+      return totals;
+    }, { paid: 0, received: 0, paidCount: 0, receivedCount: 0 });
     const rank = earningsRank[selectedPlayer.name];
     const rows = st.rows;
     const recentRows = rows.slice(-20);
@@ -2137,6 +2144,8 @@ export default function App() {
               <StatTile label="Best win streak" value={st.bestStreak} sub="games in a row" />
               <StatTile label="Total bought in" value={formatCurrency(st.totalBuyIn)} />
               <StatTile label="Total cashed out" value={formatCurrency(st.totalCashOut)} />
+              <StatTile label="Paid through Ledger" value={formatCurrency(playerPaymentTotals.paid)} sub={`${playerPaymentTotals.paidCount} transactions`} />
+              <StatTile label="Received through Ledger" value={formatCurrency(playerPaymentTotals.received)} sub={`${playerPaymentTotals.receivedCount} transactions`} />
               <StatTile label="Unsettled balance" value={formatSigned(ledger ? ledger.net : 0)} tone={toneOf(ledger ? ledger.net : 0)} sub="from the Ledger tab" />
             </div>
 
