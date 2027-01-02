@@ -596,6 +596,7 @@ export default function App() {
   const [roster, setRoster] = useState([]);
   const [rosterInput, setRosterInput] = useState('');
   const [playerEditModal, setPlayerEditModal] = useState(null);
+  const [mergePlayerModal, setMergePlayerModal] = useState(null);
   const [newGamePlayerInput, setNewGamePlayerInput] = useState('');
   const [newGameModal, setNewGameModal] = useState({ isOpen: false, selectedPlayerIds: [] });
   
@@ -835,19 +836,20 @@ export default function App() {
     const player = roster.find(p => p.id === id);
     if (!player) return;
     setConfirmModal({
-      title: 'Remove player from roster?',
-      message: `${player.name} will be removed from your saved player list. Their historical games and transactions will remain intact.`,
-      confirmLabel: 'Remove player',
+      title: 'Delete player from roster?',
+      message: `${player.name} will be removed from the saved roster and won't appear when starting a new game. Their historical games, statistics and payment records will be preserved.`,
+      confirmLabel: 'Delete from roster',
       onConfirm: () => {
-        const newRoster = roster.filter(p => p.id !== id);
-        setRoster(newRoster);
-        saveRoster(newRoster);
+        const nextRoster = roster.filter(p => p.id !== id);
+        setRoster(nextRoster);
+        saveRoster(nextRoster);
+        showToast(`${player.name} removed from roster`);
       }
     });
   };
 
   const openPlayerEditor = (player) => {
-    setPlayerEditModal({ id: player.id, name: player.name || '', nickname: player.nickname || '', notes: player.notes || '' });
+    setPlayerEditModal({ id: player.id, name: player.name || '' });
   };
 
   const savePlayerProfile = () => {
@@ -861,36 +863,85 @@ export default function App() {
       showToast('A player with that name already exists');
       return;
     }
-    const profile = { nickname: playerEditModal.nickname.trim(), notes: playerEditModal.notes.trim() };
-    const nextRoster = roster.map(p => p.id === player.id ? { ...p, name: nextName, ...profile } : p);
-    setRoster(nextRoster);
-    saveRoster(nextRoster);
+    const nextRoster = roster.map(p => p.id === player.id ? { id: p.id, name: nextName } : p);
+    setRoster(nextRoster); saveRoster(nextRoster);
     if (oldName !== nextName) {
       const nextGames = gamesHistory.map(game => ({
         ...game,
-        players: (game.players || []).map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName, ...profile } : p),
+        players: (game.players || []).map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName } : p),
         payouts: (game.payouts || []).map(tx => ({ ...tx, from: tx.from === oldName ? nextName : tx.from, to: tx.to === oldName ? nextName : tx.to }))
       }));
-      setGamesHistory(nextGames);
-      localStorage.setItem('pokerTracker_games', JSON.stringify(nextGames));
+      setGamesHistory(nextGames); localStorage.setItem('pokerTracker_games', JSON.stringify(nextGames));
       const nextSettlements = settlements.map(tx => ({ ...tx, from: tx.from === oldName ? nextName : tx.from, to: tx.to === oldName ? nextName : tx.to }));
-      setSettlements(nextSettlements);
-      localStorage.setItem('pokerTracker_settlements', JSON.stringify(nextSettlements));
-      setSessionPlayers(players => players.map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName, ...profile } : p));
-      if (selectedPlayer?.name === oldName) setSelectedPlayer(prev => ({ ...prev, name: nextName, ...profile }));
+      setSettlements(nextSettlements); localStorage.setItem('pokerTracker_settlements', JSON.stringify(nextSettlements));
+      setSessionPlayers(players => players.map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName } : p));
+      if (selectedPlayer?.name === oldName) setSelectedPlayer(prev => ({ ...prev, name: nextName }));
       const renameValues = value => {
         if (Array.isArray(value)) return value.map(renameValues);
         if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renameValues(v)]));
         return value === oldName ? nextName : value;
       };
       const nextPlans = renameValues(ledgerPlans);
-      setLedgerPlans(nextPlans);
-      localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
-    } else {
-      setSessionPlayers(players => players.map(p => p.id === player.id ? { ...p, ...profile } : p));
+      setLedgerPlans(nextPlans); localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
     }
     setPlayerEditModal(null);
-    showToast('Player profile updated');
+    showToast('Player name updated');
+  };
+
+  const handleMergePlayers = (sourceId, targetId) => {
+    const source = roster.find(p => p.id === sourceId);
+    const target = roster.find(p => p.id === targetId);
+    if (!source || !target || source.id === target.id) return;
+    setConfirmModal({
+      title: 'Merge players?',
+      message: `Merge ${source.name} into ${target.name}? All historical game entries and payouts for ${source.name} will be reassigned to ${target.name}. If both played the same game, their financial totals will be combined into one entry. Recorded settlements and saved ledger plans will also be updated.`,
+      confirmLabel: 'Merge players',
+      onConfirm: () => {
+        const additiveFields = ['buyInCount','bankedBuyInCount','customBuyInValue','bankedCustomBuyInValue','bankedCashOut','currentCashOut','net','chips','bankedChips','normalizationAdjustment','chipTransfersIn','chipTransfersOut','bankedChipTransfersIn','bankedChipTransfersOut','totalBuyIn','totalCashOut'];
+        const mergeGamePlayer = (a, b) => {
+          const merged = { ...a, id: target.id, name: target.name };
+          additiveFields.forEach(key => {
+            if (typeof a[key] === 'number' || typeof b[key] === 'number') merged[key] = (Number(a[key]) || 0) + (Number(b[key]) || 0);
+          });
+          merged.cashedOut = !!a.cashedOut && !!b.cashedOut;
+          merged.joinedAt = a.joinedAt && b.joinedAt ? (new Date(a.joinedAt) < new Date(b.joinedAt) ? a.joinedAt : b.joinedAt) : (a.joinedAt || b.joinedAt);
+          merged.cashedOutAt = a.cashedOutAt && b.cashedOutAt ? (new Date(a.cashedOutAt) > new Date(b.cashedOutAt) ? a.cashedOutAt : b.cashedOutAt) : (a.cashedOutAt || b.cashedOutAt);
+          return merged;
+        };
+        const nextGames = gamesHistory.map(game => {
+          const originalRows = [...(game.players || [])];
+          const sourceIndex = originalRows.findIndex(p => p.id === source.id || p.name === source.name);
+          const targetIndex = originalRows.findIndex(p => p.id === target.id || p.name === target.name);
+          let rows = originalRows.map(p => p.id === source.id || p.name === source.name ? { ...p, id: target.id, name: target.name } : p);
+          if (sourceIndex >= 0 && targetIndex >= 0 && sourceIndex !== targetIndex) {
+            const merged = mergeGamePlayer(originalRows[targetIndex], originalRows[sourceIndex]);
+            rows = originalRows.filter((_, i) => i !== sourceIndex && i !== targetIndex);
+            rows.splice(Math.min(sourceIndex, targetIndex), 0, merged);
+          }
+          return { ...game, players: rows, payouts: (game.payouts || []).map(tx => ({ ...tx, from: tx.from === source.name ? target.name : tx.from, to: tx.to === source.name ? target.name : tx.to })).filter(tx => tx.from !== tx.to) };
+        });
+        const nextSettlements = settlements.map(tx => ({ ...tx, from: tx.from === source.name ? target.name : tx.from, to: tx.to === source.name ? target.name : tx.to })).filter(tx => tx.from !== tx.to);
+        const nextRoster = roster.filter(p => p.id !== source.id);
+        const nextSession = sessionPlayers.map(p => p.id === source.id || p.name === source.name ? { ...p, id: target.id, name: target.name } : p);
+        const nextPlans = (() => {
+          const replace = value => {
+            if (Array.isArray(value)) return value.map(replace);
+            if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replace(v)]));
+            return value === source.name ? target.name : value;
+          };
+          return replace(ledgerPlans);
+        })();
+        setRoster(nextRoster); saveRoster(nextRoster);
+        setGamesHistory(nextGames); localStorage.setItem('pokerTracker_games', JSON.stringify(nextGames));
+        setSettlements(nextSettlements); localStorage.setItem('pokerTracker_settlements', JSON.stringify(nextSettlements));
+        setSessionPlayers(nextSession);
+        setLedgerPlans(nextPlans); localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
+        setSelectedPlayer(prev => prev?.name === source.name ? { ...prev, id: target.id, name: target.name } : prev);
+        setCalculatedPayouts(null);
+        setMergePlayerModal(null);
+        showToast(`${source.name} merged into ${target.name}`);
+      }
+    });
   };
 
   const handleRemoveSessionPlayer = (id) => {
@@ -2451,7 +2502,7 @@ export default function App() {
       <div className="flex justify-between items-end mb-6">
         <div>
           <h2 className="text-2xl font-bold text-white">Player Roster</h2>
-          <p className="text-sm text-slate-500 mt-1">Tap a player to see their stats and graphs.</p>
+          <p className="text-sm text-slate-500 mt-1">Edit names, merge duplicate players, or remove players from the saved roster.</p>
         </div>
         <button onClick={() => setActiveTab('rankings')} className="text-indigo-400 hover:text-indigo-300 text-sm font-medium flex items-center"><Trophy size={16} className="mr-1.5" /> Rankings</button>
       </div>
@@ -2463,40 +2514,48 @@ export default function App() {
           </form>
         </div>
         <div className="grid grid-cols-1 gap-3 p-4">
-          {masterLedger.map(p => {
+          {roster.map(p => {
             const st = statsByName[p.name];
             const rank = earningsRank[p.name];
             const hasGames = st && st.games > 0;
-            const profile = roster.find(r => r.id === p.id);
             return (
-              <div key={p.name} onClick={() => { setSelectedPlayer(p); setStatsBackTab('players'); setActiveTab('playerStats'); }} className="bg-slate-900/50 rounded-xl p-4 border border-slate-700 hover:border-indigo-500/50 transition-colors cursor-pointer flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-slate-200 text-lg flex items-center gap-2">
+              <div key={p.id} onClick={() => { setSelectedPlayer(p); setStatsBackTab('players'); setActiveTab('playerStats'); }} className="bg-slate-900/50 rounded-xl p-4 border border-slate-700 hover:border-indigo-500/50 transition-colors cursor-pointer flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-200 text-lg flex items-center gap-2 flex-wrap">
                     {p.name}
-                    {profile?.nickname && <span className="text-xs font-medium text-slate-400">({profile.nickname})</span>}
                     {rank && <span className="text-xs font-semibold bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full">#{rank}</span>}
                   </div>
-                  <div className="text-sm text-slate-500">{p.gamesPlayed} games{hasGames ? ` · ${formatPct(st.winRate)} wins` : ''}</div>
-                  {profile?.notes && <div className="text-xs text-slate-500 mt-1 max-w-sm">{profile.notes}</div>}
+                  <div className="text-sm text-slate-500">{st?.games || 0} games{hasGames ? ` · ${formatPct(st.winRate)} wins` : ''}</div>
                   {hasGames && st.avgMinutes !== null && <div className="text-xs text-slate-600 mt-0.5">avg {formatDuration(st.avgMinutes)} / game</div>}
                 </div>
-                <div className="flex flex-col items-end">
+                <div className="flex flex-wrap items-center justify-end gap-3 shrink-0" onClick={e => e.stopPropagation()}>
                   <span className={`font-bold ${toneOf(st?.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st?.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-400'}`}>{formatSigned(st?.totalNet || 0)}</span>
-                  <span className="text-[10px] uppercase tracking-wide text-slate-600">earnings</span>
-                  {p.inRoster ? (
-                    <div className="flex items-center gap-3 mt-2">
-                      <button onClick={(e) => { e.stopPropagation(); openPlayerEditor(roster.find(r => r.id === p.id) || p); }} className="text-indigo-400 hover:text-indigo-300 text-xs font-medium flex items-center"><Pencil size={12} className="mr-0.5" /> Edit</button>
-                      <button onClick={(e) => { e.stopPropagation(); handleRemoveRosterPlayer(p.id); }} className="text-slate-500 hover:text-rose-400 text-xs font-medium flex items-center"><X size={12} className="mr-0.5" /> Remove</button>
-                    </div>
-                  ) : (
-                    <button onClick={(e) => { e.stopPropagation(); handleAddRosterPlayer(null, p.name); }} className="text-indigo-400 hover:text-indigo-300 mt-2 text-xs font-medium flex items-center"><Plus size={12} className="mr-0.5" /> Add</button>
-                  )}
+                  <button onClick={() => openPlayerEditor(p)} className="text-indigo-400 hover:text-indigo-300 text-xs font-medium flex items-center"><Pencil size={12} className="mr-0.5" /> Edit</button>
+                  <button onClick={() => setMergePlayerModal({ sourceId: p.id, targetId: roster.find(r => r.id !== p.id)?.id || '' })} disabled={roster.length < 2} className="text-amber-400 hover:text-amber-300 text-xs font-medium flex items-center disabled:opacity-30"><Users size={12} className="mr-0.5" /> Merge</button>
+                  <button onClick={() => handleRemoveRosterPlayer(p.id)} className="text-rose-400 hover:text-rose-300 text-xs font-medium flex items-center"><Trash2 size={12} className="mr-0.5" /> Delete</button>
                 </div>
               </div>
             );
           })}
+          {roster.length === 0 && <p className="text-slate-500 text-sm text-center py-6">No saved players yet.</p>}
         </div>
       </div>
+      {mergePlayerModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4">
+          <div className="bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-sm p-5">
+            <h3 className="text-lg font-bold text-white mb-2">Merge player records</h3>
+            <p className="text-sm text-slate-400 mb-4">The selected player will be merged into the destination player. Their game history and payment records will be combined.</p>
+            <label className="block text-xs text-slate-400 mb-1">Merge into</label>
+            <select value={mergePlayerModal.targetId} onChange={e => setMergePlayerModal(prev => ({ ...prev, targetId: e.target.value }))} className={INPUT_CLS}>
+              {roster.filter(p => p.id !== mergePlayerModal.sourceId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => setMergePlayerModal(null)} className="flex-1 bg-slate-700 text-white font-semibold py-3 rounded-xl">Cancel</button>
+              <button onClick={() => handleMergePlayers(mergePlayerModal.sourceId, mergePlayerModal.targetId)} disabled={!mergePlayerModal.targetId} className="flex-1 bg-amber-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">Continue</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -3349,23 +3408,15 @@ export default function App() {
       {renderSettings()}
 
       {playerEditModal && (
-        <SheetShell title="Edit player" subtitle="Update the saved player profile." onClose={() => setPlayerEditModal(null)}>
+        <SheetShell title="Edit player name" subtitle="Change the name used across the player's records." onClose={() => setPlayerEditModal(null)}>
           <div className="space-y-3">
             <label className="block">
               <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Player name</span>
               <input autoFocus value={playerEditModal.name} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, name: e.target.value }))} className={INPUT_CLS} />
             </label>
-            <label className="block">
-              <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Nickname (optional)</span>
-              <input value={playerEditModal.nickname} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, nickname: e.target.value }))} className={INPUT_CLS} placeholder="Nickname" />
-            </label>
-            <label className="block">
-              <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Notes (optional)</span>
-              <textarea rows={3} value={playerEditModal.notes} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, notes: e.target.value }))} className={INPUT_CLS} placeholder="Player notes" />
-            </label>
             <div className="flex gap-2 pt-2">
               <button onClick={() => setPlayerEditModal(null)} className="flex-1 bg-slate-700 text-white font-semibold py-3 rounded-xl">Cancel</button>
-              <button onClick={savePlayerProfile} disabled={!playerEditModal.name.trim()} className="flex-1 bg-indigo-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">Save changes</button>
+              <button onClick={savePlayerProfile} disabled={!playerEditModal.name.trim()} className="flex-1 bg-indigo-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">Save name</button>
             </div>
           </div>
         </SheetShell>
