@@ -836,33 +836,14 @@ export default function App() {
     const player = roster.find(p => p.id === id);
     if (!player) return;
     setConfirmModal({
-      title: 'Delete player and history?',
-      message: `This permanently deletes ${player.name} from the roster, all their game records, payouts, settlements and saved ledger plans. This cannot be undone. Export a backup first if you may need the records later.`,
-      confirmLabel: 'Delete player and history',
+      title: 'Delete player from roster?',
+      message: `${player.name} will be removed from the saved roster and won't appear when starting a new game. Their historical games, statistics and payment records will be preserved.`,
+      confirmLabel: 'Delete from roster',
       onConfirm: () => {
-        const name = player.name;
         const nextRoster = roster.filter(p => p.id !== id);
-        const nextGames = gamesHistory.map(game => ({
-          ...game,
-          players: (game.players || []).filter(p => p.id !== id && p.name !== name),
-          payouts: (game.payouts || []).filter(tx => tx.from !== name && tx.to !== name)
-        }));
-        const nextSettlements = settlements.filter(tx => tx.from !== name && tx.to !== name);
-        const nextSession = sessionPlayers.filter(p => p.id !== id && p.name !== name);
-        const cleanPlans = value => {
-          if (Array.isArray(value)) return value.filter(row => !(row && typeof row === 'object' && (row.from === name || row.to === name))).map(cleanPlans);
-          if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanPlans(v)]));
-          return value;
-        };
-        const nextPlans = cleanPlans(ledgerPlans);
-        setRoster(nextRoster); saveRoster(nextRoster);
-        setGamesHistory(nextGames); localStorage.setItem('pokerTracker_games', JSON.stringify(nextGames));
-        setSettlements(nextSettlements); localStorage.setItem('pokerTracker_settlements', JSON.stringify(nextSettlements));
-        setSessionPlayers(nextSession);
-        setLedgerPlans(nextPlans); localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
-        setCalculatedPayouts(null);
-        setSelectedPlayer(prev => prev?.name === name ? null : prev);
-        showToast(`${name} and their records were deleted`);
+        setRoster(nextRoster);
+        saveRoster(nextRoster);
+        showToast(`${player.name} removed from roster`);
       }
     });
   };
@@ -928,13 +909,14 @@ export default function App() {
           return merged;
         };
         const nextGames = gamesHistory.map(game => {
-          const rows = (game.players || []).map(p => p.id === source.id || p.name === source.name ? { ...p, id: target.id, name: target.name } : p);
-          const targetIndex = rows.findIndex(p => p.id === target.id || p.name === target.name);
-          const sourceIndex = rows.findIndex(p => p.id === source.id || p.name === source.name);
-          if (targetIndex >= 0 && sourceIndex >= 0 && targetIndex !== sourceIndex) {
-            const merged = mergeGamePlayer(rows[targetIndex], rows[sourceIndex]);
-            rows.splice(Math.max(targetIndex, sourceIndex), 1);
-            rows.splice(Math.min(targetIndex, sourceIndex), 1, merged);
+          const originalRows = [...(game.players || [])];
+          const sourceIndex = originalRows.findIndex(p => p.id === source.id || p.name === source.name);
+          const targetIndex = originalRows.findIndex(p => p.id === target.id || p.name === target.name);
+          let rows = originalRows.map(p => p.id === source.id || p.name === source.name ? { ...p, id: target.id, name: target.name } : p);
+          if (sourceIndex >= 0 && targetIndex >= 0 && sourceIndex !== targetIndex) {
+            const merged = mergeGamePlayer(originalRows[targetIndex], originalRows[sourceIndex]);
+            rows = originalRows.filter((_, i) => i !== sourceIndex && i !== targetIndex);
+            rows.splice(Math.min(sourceIndex, targetIndex), 0, merged);
           }
           return { ...game, players: rows, payouts: (game.payouts || []).map(tx => ({ ...tx, from: tx.from === source.name ? target.name : tx.from, to: tx.to === source.name ? target.name : tx.to })).filter(tx => tx.from !== tx.to) };
         });
