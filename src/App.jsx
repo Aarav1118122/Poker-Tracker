@@ -2039,6 +2039,7 @@ export default function App() {
                       <button onClick={() => handleRejoin(player.id)} className="flex-1 h-11 bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 active:bg-indigo-600/40 rounded-xl flex items-center justify-center text-sm font-semibold transition-colors">
                         <RotateCcw size={14} className="mr-1.5" /> Rejoin
                       </button>
+                      <button onClick={() => handleRemoveSessionPlayer(player.id)} title="Remove from live game" className="h-11 w-11 shrink-0 flex items-center justify-center bg-rose-900/30 text-rose-400 border border-rose-500/30 rounded-xl"><UserMinus size={17} /></button>
                     </div>
                   </div>
                 ))}
@@ -2466,14 +2467,17 @@ export default function App() {
             const st = statsByName[p.name];
             const rank = earningsRank[p.name];
             const hasGames = st && st.games > 0;
+            const profile = roster.find(r => r.id === p.id);
             return (
               <div key={p.name} onClick={() => { setSelectedPlayer(p); setStatsBackTab('players'); setActiveTab('playerStats'); }} className="bg-slate-900/50 rounded-xl p-4 border border-slate-700 hover:border-indigo-500/50 transition-colors cursor-pointer flex items-center justify-between">
                 <div>
                   <div className="font-bold text-slate-200 text-lg flex items-center gap-2">
                     {p.name}
+                    {profile?.nickname && <span className="text-xs font-medium text-slate-400">({profile.nickname})</span>}
                     {rank && <span className="text-xs font-semibold bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full">#{rank}</span>}
                   </div>
                   <div className="text-sm text-slate-500">{p.gamesPlayed} games{hasGames ? ` · ${formatPct(st.winRate)} wins` : ''}</div>
+                  {profile?.notes && <div className="text-xs text-slate-500 mt-1 max-w-sm">{profile.notes}</div>}
                   {hasGames && st.avgMinutes !== null && <div className="text-xs text-slate-600 mt-0.5">avg {formatDuration(st.avgMinutes)} / game</div>}
                 </div>
                 <div className="flex flex-col items-end">
