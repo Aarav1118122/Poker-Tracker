@@ -2183,7 +2183,9 @@ export default function App() {
     const query = searchQuery.trim().toLowerCase();
     const inDateRange = (value) => {
       if (!value) return false;
-      const day = new Date(value).toISOString().slice(0, 10);
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return false;
+      const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
       return (!searchFromDate || day >= searchFromDate) && (!searchToDate || day <= searchToDate);
     };
     const inLedger = (game) => searchLedgerId === 'combined' || (game.ledgerIds || ['main']).includes(searchLedgerId);
@@ -3172,7 +3174,6 @@ export default function App() {
     { key: 'rankings', label: 'Rankings', Icon: Trophy },
     { key: 'history', label: 'History', Icon: History },
     { key: 'ledger', label: 'Ledger', Icon: Scale },
-    { key: 'search', label: 'Search', Icon: Search },
     ...(isSessionActive ? [{ key: 'session', label: 'Live', Icon: Activity }] : []),
     { key: 'more', label: 'More', Icon: Menu }
   ];
