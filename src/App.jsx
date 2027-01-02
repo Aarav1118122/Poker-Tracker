@@ -10,7 +10,7 @@ import {
   TrendingUp, TrendingDown, Clock, Minus, LogOut, Settings, RotateCcw, Scale,
   Pencil, ArrowRightLeft, Coins, BookOpen,
   Home, Trophy, Activity, Play, Trash2,
-  User, Check, Archive, Menu, Share2
+  User, Check, Archive, Menu, Share2, Search
 } from 'lucide-react';
 // --- Helper Functions ---
 const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -553,6 +553,17 @@ export default function App() {
   const [planEdit, setPlanEdit] = useState(null);
   const [resultsEdit, setResultsEdit] = useState(null);
   const [rankPeriod, setRankPeriod] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchKind, setSearchKind] = useState('all');
+  const [searchLedgerId, setSearchLedgerId] = useState('combined');
+  const [searchPlayer, setSearchPlayer] = useState('all');
+  const [searchFromDate, setSearchFromDate] = useState('');
+  const [searchToDate, setSearchToDate] = useState('');
+  const [searchSettlement, setSearchSettlement] = useState('all');
+  const [searchPaymentType, setSearchPaymentType] = useState('all');
+  const [searchMinPot, setSearchMinPot] = useState('');
+  const [searchMaxPot, setSearchMaxPot] = useState('');
+  const [searchMinDuration, setSearchMinDuration] = useState('');
   const [ledgerViewId, setLedgerViewId] = useState('combined');
   const [ledgers, setLedgers] = useState(DEFAULT_LEDGERS);
   const [ledgerPlans, setLedgerPlans] = useState(() => { try { const raw = localStorage.getItem('pokerTracker_ledgerPlans'); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; } });
@@ -2167,6 +2178,170 @@ export default function App() {
     </div>
   );
 
+
+  const renderSearch = () => {
+    const query = searchQuery.trim().toLowerCase();
+    const inDateRange = (value) => {
+      if (!value) return false;
+      const day = new Date(value).toISOString().slice(0, 10);
+      return (!searchFromDate || day >= searchFromDate) && (!searchToDate || day <= searchToDate);
+    };
+    const inLedger = (game) => searchLedgerId === 'combined' || (game.ledgerIds || ['main']).includes(searchLedgerId);
+    const gameRows = gamesHistory.filter(game => {
+      if (!inLedger(game)) return false;
+      if (searchPlayer !== 'all' && !(game.players || []).some(p => p.name === searchPlayer)) return false;
+      if ((searchFromDate || searchToDate) && !inDateRange(game.date)) return false;
+      const pot = Number(game.totalPot) || 0;
+      const duration = Number(game.durationMinutes);
+      if (searchMinPot !== '' && pot < Number(searchMinPot)) return false;
+      if (searchMaxPot !== '' && pot > Number(searchMaxPot)) return false;
+      if (searchMinDuration !== '' && (!Number.isFinite(duration) || duration < Number(searchMinDuration))) return false;
+      const status = gameSettleStatus(game);
+      const settled = status.total === 0 || status.paid === status.total;
+      if (searchSettlement === 'settled' && !settled) return false;
+      if (searchSettlement === 'unsettled' && settled) return false;
+      if (!query) return true;
+      const ledgerNames = (game.ledgerIds || ['main']).map(id => ledgers.find(l => l.id === id)?.name || id);
+      const haystack = [game.gameNumber, game.id, game.date, formatDate(game.date), game.notes, game.totalPot, formatCurrency(game.totalPot), duration, formatDuration(duration), ...(game.players || []).map(p => p.name), ...ledgerNames].join(' ').toLowerCase();
+      return haystack.includes(query);
+    }).sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const paymentRows = settlements.filter(tx => {
+      const game = tx.gameId ? gamesHistory.find(g => g.id === tx.gameId) : null;
+      const txLedger = tx.ledgerId || (game?.ledgerIds?.[0]) || 'main';
+      if (searchLedgerId !== 'combined' && (game ? !inLedger(game) : txLedger !== searchLedgerId)) return false;
+      if (searchPlayer !== 'all' && tx.from !== searchPlayer && tx.to !== searchPlayer) return false;
+      if ((searchFromDate || searchToDate) && !inDateRange(tx.date)) return false;
+      if (searchPaymentType === 'payments' && tx.type === 'balance-clear') return false;
+      if (searchPaymentType === 'clears' && tx.type !== 'balance-clear') return false;
+      if (!query) return true;
+      const ledgerName = ledgers.find(l => l.id === txLedger)?.name || txLedger;
+      const haystack = [tx.from, tx.to, tx.amount, formatCurrency(tx.amount), tx.date, tx.type === 'balance-clear' ? 'balance clear write off' : 'payment', tx.gameId, game?.gameNumber, ledgerName].join(' ').toLowerCase();
+      return haystack.includes(query);
+    }).sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const playerGames = searchLedgerId === 'combined' ? gamesHistory : gamesHistory.filter(inLedger);
+    const playerRows = knownPlayerNames
+      .filter(name => searchPlayer === 'all' || name === searchPlayer)
+      .map(name => ({ ...computePlayerStats(playerGames, name), name }))
+      .filter(st => !query || st.name.toLowerCase().includes(query))
+      .sort((a, b) => b.totalNet - a.totalNet);
+
+    const showGames = searchKind === 'all' || searchKind === 'games';
+    const showPayments = searchKind === 'all' || searchKind === 'payments';
+    const showPlayers = searchKind === 'all' || searchKind === 'players';
+    const totalResults = (showGames ? gameRows.length : 0) + (showPayments ? paymentRows.length : 0) + (showPlayers ? playerRows.length : 0);
+    const clearFilters = () => {
+      setSearchQuery(''); setSearchKind('all'); setSearchLedgerId('combined'); setSearchPlayer('all');
+      setSearchFromDate(''); setSearchToDate(''); setSearchSettlement('all'); setSearchPaymentType('all');
+      setSearchMinPot(''); setSearchMaxPot(''); setSearchMinDuration('');
+    };
+    const fieldClass = 'w-full min-w-0 bg-slate-900 border border-slate-600 rounded-xl py-2.5 px-3 text-white text-sm focus:outline-none focus:border-indigo-500';
+    const gameSettled = (game) => {
+      const status = gameSettleStatus(game);
+      return status.total === 0 || status.paid === status.total;
+    };
+
+    return (
+      <div className="max-w-4xl mx-auto animation-fade-in space-y-4">
+        <div><h2 className="text-2xl font-bold text-white">Search & filters</h2><p className="text-sm text-slate-500 mt-1">Search games, players and payments across your saved data.</p></div>
+        <div className="relative">
+          <Search size={19} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Game number, player, game ID, notes, payer..." className="w-full bg-slate-800 border border-slate-600 rounded-xl py-3 pl-10 pr-10 text-white focus:outline-none focus:border-indigo-500" />
+          {searchQuery && <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500"><X size={18} /></button>}
+        </div>
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {[['all', 'Everything'], ['games', 'Games'], ['payments', 'Payments'], ['players', 'Players']].map(([key, label]) => (
+            <button key={key} onClick={() => setSearchKind(key)} className={'px-3 py-2 rounded-full text-sm font-semibold whitespace-nowrap ' + (searchKind === key ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-700')}>{label}</button>
+          ))}
+        </div>
+        <section className="bg-slate-800 border border-slate-700 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between"><h3 className="text-white font-bold">Filters</h3><button onClick={clearFilters} className="text-xs font-semibold text-indigo-400">Clear all</button></div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-xs text-slate-400">Ledger
+              <select value={searchLedgerId} onChange={e => setSearchLedgerId(e.target.value)} className={fieldClass}>
+                <option value="combined">All ledgers</option>{ledgers.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Player
+              <select value={searchPlayer} onChange={e => setSearchPlayer(e.target.value)} className={fieldClass}>
+                <option value="all">Any player</option>{knownPlayerNames.map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">From date<input type="date" value={searchFromDate} onChange={e => setSearchFromDate(e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs text-slate-400">To date<input type="date" value={searchToDate} onChange={e => setSearchToDate(e.target.value)} className={fieldClass} /></label>
+          </div>
+          {(searchKind === 'all' || searchKind === 'games') && (
+            <div className="border-t border-slate-700 pt-3 space-y-3">
+              <label className="block text-xs text-slate-400">Game settlement
+                <select value={searchSettlement} onChange={e => setSearchSettlement(e.target.value)} className={fieldClass}>
+                  <option value="all">Any status</option><option value="settled">Fully settled</option><option value="unsettled">Still has dues</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="text-xs text-slate-400">Min pot<input type="number" min="0" inputMode="decimal" placeholder="Any" value={searchMinPot} onChange={e => setSearchMinPot(e.target.value)} className={fieldClass} /></label>
+                <label className="text-xs text-slate-400">Max pot<input type="number" min="0" inputMode="decimal" placeholder="Any" value={searchMaxPot} onChange={e => setSearchMaxPot(e.target.value)} className={fieldClass} /></label>
+                <label className="text-xs text-slate-400">Min minutes<input type="number" min="0" inputMode="numeric" placeholder="Any" value={searchMinDuration} onChange={e => setSearchMinDuration(e.target.value)} className={fieldClass} /></label>
+              </div>
+            </div>
+          )}
+          {(searchKind === 'all' || searchKind === 'payments') && (
+            <label className="block border-t border-slate-700 pt-3 text-xs text-slate-400">Payment type
+              <select value={searchPaymentType} onChange={e => setSearchPaymentType(e.target.value)} className={fieldClass}>
+                <option value="all">Payments and balance clears</option><option value="payments">Actual payments only</option><option value="clears">Balance clears only</option>
+              </select>
+            </label>
+          )}
+        </section>
+        <div className="text-xs text-slate-500">{totalResults} matching result{totalResults === 1 ? '' : 's'}</div>
+        {showGames && (
+          <section className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-700 flex items-center justify-between"><h3 className="text-white font-bold">Games</h3><span className="text-xs text-slate-500">{gameRows.length}</span></div>
+            {gameRows.length === 0 ? <p className="p-5 text-sm text-slate-500 text-center">No matching games.</p> : <div className="divide-y divide-slate-700/60">
+              {gameRows.map(game => (
+                <button key={game.id} onClick={() => { setSelectedGame(game); setDetailsBackTab('search'); setActiveTab('details'); }} className="w-full text-left p-4 hover:bg-slate-700/30">
+                  <div className="flex items-start justify-between gap-3"><div className="min-w-0">
+                    <div className="font-semibold text-slate-100">{'Game #' + (game.gameNumber || '—') + ' · ' + formatDate(game.date)}</div>
+                    <div className="text-xs text-slate-500 mt-1">{'ID ' + game.id + ' · ' + (game.players || []).length + ' players · ' + formatDuration(game.durationMinutes) + ' · ' + formatCurrency(game.totalPot)}</div>
+                    <div className="text-xs text-slate-400 mt-1 truncate">{(game.players || []).map(p => p.name).join(', ')}</div>
+                    {game.notes && <div className="text-xs text-slate-500 mt-1 truncate">{game.notes}</div>}
+                  </div><span className={'text-xs shrink-0 font-semibold ' + (gameSettled(game) ? 'text-emerald-400' : 'text-amber-300')}>{gameSettled(game) ? 'Settled' : 'Unsettled'}</span></div>
+                </button>
+              ))}
+            </div>}
+          </section>
+        )}
+        {showPayments && (
+          <section className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-700 flex items-center justify-between"><h3 className="text-white font-bold">Payments & balance clears</h3><span className="text-xs text-slate-500">{paymentRows.length}</span></div>
+            {paymentRows.length === 0 ? <p className="p-5 text-sm text-slate-500 text-center">No matching payments.</p> : <div className="divide-y divide-slate-700/60">
+              {paymentRows.map(tx => (
+                <div key={tx.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-semibold text-rose-300 truncate">{tx.from}</span><ArrowRight size={14} className="text-slate-500 shrink-0" /><span className="font-semibold text-emerald-300 truncate">{tx.to}</span></div>
+                    <div className="text-xs text-slate-500 mt-1">{tx.type === 'balance-clear' ? 'Balance cleared · not a payment' : formatDate(tx.date)}{tx.gameId ? ' · Game ' + (gamesHistory.find(g => g.id === tx.gameId)?.gameNumber || tx.gameId) : ''}</div>
+                  </div><div className="font-bold text-slate-100 shrink-0">{formatCurrency(tx.amount)}</div>
+                </div>
+              ))}
+            </div>}
+          </section>
+        )}
+        {showPlayers && (
+          <section className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-700 flex items-center justify-between"><h3 className="text-white font-bold">Players</h3><span className="text-xs text-slate-500">{playerRows.length}</span></div>
+            {playerRows.length === 0 ? <p className="p-5 text-sm text-slate-500 text-center">No matching players.</p> : <div className="divide-y divide-slate-700/60">
+              {playerRows.map(st => (
+                <button key={st.name} onClick={() => { setSelectedPlayer(masterLedger.find(p => p.name === st.name) || { name: st.name }); setStatsBackTab('search'); setPlayerStatsLedgerId(searchLedgerId); setActiveTab('playerStats'); }} className="w-full text-left p-4 flex items-center justify-between gap-3 hover:bg-slate-700/30">
+                  <div><div className="font-semibold text-slate-100">{st.name}</div><div className="text-xs text-slate-500 mt-1">{st.games + ' games · ' + formatPct(st.winRate) + ' win rate'}</div></div>
+                  <div className={'font-bold ' + (toneOf(st.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-300')}>{formatSigned(st.totalNet)}</div>
+                </button>
+              ))}
+            </div>}
+          </section>
+        )}
+      </div>
+    );
+  };
+
   const renderPlayers = () => (
     <div className="max-w-4xl mx-auto animation-fade-in space-y-6">
       <div className="flex justify-between items-end mb-6">
@@ -2929,10 +3104,15 @@ export default function App() {
   const touchStartRef = React.useRef(null);
   const backHandlerRef = React.useRef(null);
   backHandlerRef.current = () => {
+    // Close the top-most open sheet or dialog before leaving the current screen.
+    if (confirmModal) { setConfirmModal(null); return true; }
+    if (cashOutModal.isOpen) { setCashOutModal({ isOpen: false, playerId: null, chipCount: '' }); return true; }
+    if (customBuyInModal.isOpen) { setCustomBuyInModal({ isOpen: false, playerId: null, amount: '' }); return true; }
+    if (transferModal.isOpen) { setTransferModal({ isOpen: false, fromId: '', toId: '', chips: '' }); return true; }
+    if (newGameModal.isOpen) { setNewGameModal({ isOpen: false, selectedPlayerIds: [] }); return true; }
+    if (resultsEdit) { setResultsEdit(null); return true; }
     if (planEdit) { setPlanEdit(null); return true; }
     if (paymentSheet) { setPaymentSheet(null); return true; }
-    if (confirmModal) { setConfirmModal(null); return true; }
-    if (newGameModal.isOpen) { setNewGameModal({ isOpen: false, selectedPlayerIds: [] }); return true; }
     if (settingsOpen) { setSettingsOpen(false); return true; }
     if (moreOpen) { setMoreOpen(false); return true; }
     if (currentTab === 'details') { setActiveTab(detailsBackTab || 'history'); return true; }
@@ -2962,13 +3142,20 @@ export default function App() {
   useEffect(() => {
     const onTouchStart = (e) => {
       const t = e.touches && e.touches.length === 1 ? e.touches[0] : null;
-      touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+      const target = e.target;
+      const interactive = !!(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
+      touchStartRef.current = t ? { x: t.clientX, y: t.clientY, interactive } : null;
     };
     const onTouchEnd = (e) => {
       const start = touchStartRef.current;
       const t = e.changedTouches && e.changedTouches[0];
       touchStartRef.current = null;
-      if (!start || !t || start.x > 32 || t.clientX - start.x < 80 || Math.abs(t.clientY - start.y) > 70) return;
+      if (!start || !t || start.interactive) return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      const fromLeftEdge = start.x <= 28 && dx >= 80;
+      const fromRightEdge = start.x >= window.innerWidth - 28 && dx <= -80;
+      if ((!fromLeftEdge && !fromRightEdge) || Math.abs(dy) > 70) return;
       const handled = backHandlerRef.current ? backHandlerRef.current() : false;
       if (handled && e.cancelable) e.preventDefault();
     };
@@ -2985,11 +3172,12 @@ export default function App() {
     { key: 'rankings', label: 'Rankings', Icon: Trophy },
     { key: 'history', label: 'History', Icon: History },
     { key: 'ledger', label: 'Ledger', Icon: Scale },
+    { key: 'search', label: 'Search', Icon: Search },
     ...(isSessionActive ? [{ key: 'session', label: 'Live', Icon: Activity }] : []),
     { key: 'more', label: 'More', Icon: Menu }
   ];
-  const pageTitles = { home: 'Home', session: 'Live session', players: 'Players', playerStats: 'Player stats', playerDetail: 'Player history', rankings: 'Rankings', ledger: 'Ledger', history: 'History', details: 'Game', archive: 'Archive' };
-  const moreActive = moreOpen || currentTab === 'archive' || currentTab === 'players' || currentTab === 'playerStats' || currentTab === 'playerDetail';
+  const pageTitles = { home: 'Home', session: 'Live session', players: 'Players', playerStats: 'Player stats', playerDetail: 'Player history', rankings: 'Rankings', ledger: 'Ledger', history: 'History', search: 'Search', details: 'Game', archive: 'Archive' };
+  const moreActive = moreOpen || currentTab === 'archive' || currentTab === 'search' || currentTab === 'players' || currentTab === 'playerStats' || currentTab === 'playerDetail';
 
   return (
     <div className="min-h-screen bg-[#15161e] text-slate-300 font-sans">
@@ -3008,6 +3196,7 @@ export default function App() {
         {currentTab === 'rankings' && renderRankings()}
         {currentTab === 'ledger' && renderLedger()}
         {currentTab === 'history' && renderHistory()}
+        {currentTab === 'search' && renderSearch()}
         {currentTab === 'details' && renderGameDetails()}
         {currentTab === 'archive' && renderArchive()}
       </main>
@@ -3033,7 +3222,7 @@ export default function App() {
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end" onClick={() => setMoreOpen(false)}>
           <div className="bg-slate-800 border-t border-slate-700 rounded-t-3xl w-full max-w-xl mx-auto p-4 sheet" onClick={(e) => e.stopPropagation()}>
             <div className="w-10 h-1 bg-slate-600 rounded-full mx-auto mb-4" />
-            {[{ key: 'players', label: 'Players', Icon: Users }, { key: 'archive', label: 'Archive', Icon: Archive }, { key: 'settings', label: 'Settings & backup', Icon: Settings }].map(({ key, label, Icon }) => (
+            {[{ key: 'players', label: 'Players', Icon: Users }, { key: 'archive', label: 'Archive', Icon: Archive }, { key: 'search', label: 'Search & filters', Icon: Search }, { key: 'settings', label: 'Settings & backup', Icon: Settings }].map(({ key, label, Icon }) => (
               <button key={key} onClick={() => { setMoreOpen(false); if (key === 'settings') setSettingsOpen(true); else setActiveTab(key); }} className="w-full flex items-center p-4 rounded-xl active:bg-slate-700/60 text-left">
                 <Icon size={22} className="text-indigo-400 mr-4" />
                 <span className="flex-1 text-white font-medium">{label}</span>
