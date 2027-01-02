@@ -2502,7 +2502,7 @@ export default function App() {
       <div className="flex justify-between items-end mb-6">
         <div>
           <h2 className="text-2xl font-bold text-white">Player Roster</h2>
-          <p className="text-sm text-slate-500 mt-1">Edit names, merge duplicate players, or permanently delete a player and their records.</p>
+          <p className="text-sm text-slate-500 mt-1">Edit names, merge duplicate players, or remove players from the saved roster.</p>
         </div>
         <button onClick={() => setActiveTab('rankings')} className="text-indigo-400 hover:text-indigo-300 text-sm font-medium flex items-center"><Trophy size={16} className="mr-1.5" /> Rankings</button>
       </div>
