@@ -595,6 +595,7 @@ export default function App() {
   // --- New Roster State ---
   const [roster, setRoster] = useState([]);
   const [rosterInput, setRosterInput] = useState('');
+  const [playerEditModal, setPlayerEditModal] = useState(null);
   const [newGamePlayerInput, setNewGamePlayerInput] = useState('');
   const [newGameModal, setNewGameModal] = useState({ isOpen: false, selectedPlayerIds: [] });
   
@@ -831,9 +832,81 @@ export default function App() {
   };
 
   const handleRemoveRosterPlayer = (id) => {
-    const newRoster = roster.filter(p => p.id !== id);
-    setRoster(newRoster);
-    saveRoster(newRoster);
+    const player = roster.find(p => p.id === id);
+    if (!player) return;
+    setConfirmModal({
+      title: 'Remove player from roster?',
+      message: `${player.name} will be removed from your saved player list. Their historical games and transactions will remain intact.`,
+      confirmLabel: 'Remove player',
+      onConfirm: () => {
+        const newRoster = roster.filter(p => p.id !== id);
+        setRoster(newRoster);
+        saveRoster(newRoster);
+      }
+    });
+  };
+
+  const openPlayerEditor = (player) => {
+    setPlayerEditModal({ id: player.id, name: player.name || '', nickname: player.nickname || '', notes: player.notes || '' });
+  };
+
+  const savePlayerProfile = () => {
+    if (!playerEditModal) return;
+    const nextName = playerEditModal.name.trim();
+    if (!nextName) { showToast('Player name cannot be empty'); return; }
+    const player = roster.find(p => p.id === playerEditModal.id);
+    if (!player) { setPlayerEditModal(null); return; }
+    const oldName = player.name;
+    if (roster.some(p => p.id !== player.id && p.name.trim().toLowerCase() === nextName.toLowerCase())) {
+      showToast('A player with that name already exists');
+      return;
+    }
+    const profile = { nickname: playerEditModal.nickname.trim(), notes: playerEditModal.notes.trim() };
+    const nextRoster = roster.map(p => p.id === player.id ? { ...p, name: nextName, ...profile } : p);
+    setRoster(nextRoster);
+    saveRoster(nextRoster);
+    if (oldName !== nextName) {
+      const nextGames = gamesHistory.map(game => ({
+        ...game,
+        players: (game.players || []).map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName, ...profile } : p),
+        payouts: (game.payouts || []).map(tx => ({ ...tx, from: tx.from === oldName ? nextName : tx.from, to: tx.to === oldName ? nextName : tx.to }))
+      }));
+      setGamesHistory(nextGames);
+      localStorage.setItem('pokerTracker_games', JSON.stringify(nextGames));
+      const nextSettlements = settlements.map(tx => ({ ...tx, from: tx.from === oldName ? nextName : tx.from, to: tx.to === oldName ? nextName : tx.to }));
+      setSettlements(nextSettlements);
+      localStorage.setItem('pokerTracker_settlements', JSON.stringify(nextSettlements));
+      setSessionPlayers(players => players.map(p => (p.id === player.id || p.name === oldName) ? { ...p, name: nextName, ...profile } : p));
+      if (selectedPlayer?.name === oldName) setSelectedPlayer(prev => ({ ...prev, name: nextName, ...profile }));
+      const renameValues = value => {
+        if (Array.isArray(value)) return value.map(renameValues);
+        if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renameValues(v)]));
+        return value === oldName ? nextName : value;
+      };
+      const nextPlans = renameValues(ledgerPlans);
+      setLedgerPlans(nextPlans);
+      localStorage.setItem('pokerTracker_ledgerPlans', JSON.stringify(nextPlans));
+    } else {
+      setSessionPlayers(players => players.map(p => p.id === player.id ? { ...p, ...profile } : p));
+    }
+    setPlayerEditModal(null);
+    showToast('Player profile updated');
+  };
+
+  const handleRemoveSessionPlayer = (id) => {
+    const player = sessionPlayers.find(p => p.id === id);
+    if (!player) return;
+    setConfirmModal({
+      title: 'Remove from live game?',
+      message: `This removes ${player.name} and their buy-ins, cash-outs and transfers from this session. Their saved player profile and previous games will not be deleted. The game mismatch will be recalculated.`,
+      confirmLabel: 'Remove from game',
+      onConfirm: () => {
+        setSessionPlayers(players => players.filter(p => p.id !== id));
+        setCalculatedPayouts(null);
+        setSessionError('');
+        logEvent('Player Removed', `${player.name} was removed from the live game.`);
+      }
+    });
   };
 
   const handleSettlePayment = (from, to, amount, meta = {}) => {
@@ -1053,6 +1126,25 @@ export default function App() {
 
     logEvent('Mismatch Normalized', `Proportionally adjusted player nets to resolve a ${formatCurrency(Math.abs(totalNet))} difference.`);
     setCalculatedPayouts(null);
+  };
+
+  const handleNormalizeEqually = () => {
+    const { totalNet } = sessionStats;
+    const count = sessionPlayers.length;
+    if (count === 0 || Math.abs(totalNet) < 0.01) return;
+    const totalAdjustment = -totalNet;
+    const perPlayer = round2(totalAdjustment / count);
+    setSessionPlayers(players => players.map((p, index) => {
+      const adjustment = index === players.length - 1
+        ? round2(totalAdjustment - (perPlayer * (players.length - 1)))
+        : perPlayer;
+      const updated = { ...p, normalizationAdjustment: (p.normalizationAdjustment || 0) + adjustment };
+      updated.net = calculateNet(updated);
+      return updated;
+    }));
+    logEvent('Mismatch Equalized', `Distributed the ${formatCurrency(Math.abs(totalNet))} mismatch equally across all ${count} players.`);
+    setCalculatedPayouts(null);
+    setSessionError('');
   };
 
   const handleCalculate = () => {
@@ -1819,12 +1911,20 @@ export default function App() {
               </div>
             </div>
             {Math.abs(sessionStats.totalNet) >= 0.01 && (
-              <button 
-                onClick={handleNormalize}
-                className="bg-black/20 text-[#3a1a06] border border-black/20 px-3 py-2 rounded-xl text-xs font-bold flex items-center transition-colors"
-              >
-                <Scale size={14} className="mr-1.5" /> Normalize
-              </button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  onClick={handleNormalize}
+                  className="bg-black/20 text-[#3a1a06] border border-black/20 px-3 py-2 rounded-xl text-xs font-bold flex items-center transition-colors"
+                >
+                  <Scale size={14} className="mr-1.5" /> Proportional
+                </button>
+                <button
+                  onClick={handleNormalizeEqually}
+                  className="bg-black/20 text-[#3a1a06] border border-black/20 px-3 py-2 rounded-xl text-xs font-bold flex items-center transition-colors"
+                >
+                  <Users size={14} className="mr-1.5" /> Equal split
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1870,6 +1970,7 @@ export default function App() {
                     <button onClick={() => openCashOutModal(player.id)} className="flex-1 h-11 bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 active:bg-emerald-600/40 rounded-xl flex items-center justify-center text-sm font-semibold transition-colors">
                       <LogOut size={16} className="mr-1.5" /> Cash Out
                     </button>
+                    <button onClick={() => handleRemoveSessionPlayer(player.id)} title="Remove from live game" className="h-11 w-11 shrink-0 flex items-center justify-center bg-rose-900/30 text-rose-400 border border-rose-500/30 rounded-xl"><UserMinus size={17} /></button>
                   </div>
                 </div>
               ))}
@@ -2379,7 +2480,10 @@ export default function App() {
                   <span className={`font-bold ${toneOf(st?.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st?.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-400'}`}>{formatSigned(st?.totalNet || 0)}</span>
                   <span className="text-[10px] uppercase tracking-wide text-slate-600">earnings</span>
                   {p.inRoster ? (
-                    <button onClick={(e) => { e.stopPropagation(); handleRemoveRosterPlayer(p.id); }} className="text-slate-500 hover:text-rose-400 mt-2 text-xs font-medium flex items-center"><X size={12} className="mr-0.5" /> Remove</button>
+                    <div className="flex items-center gap-3 mt-2">
+                      <button onClick={(e) => { e.stopPropagation(); openPlayerEditor(roster.find(r => r.id === p.id) || p); }} className="text-indigo-400 hover:text-indigo-300 text-xs font-medium flex items-center"><Pencil size={12} className="mr-0.5" /> Edit</button>
+                      <button onClick={(e) => { e.stopPropagation(); handleRemoveRosterPlayer(p.id); }} className="text-slate-500 hover:text-rose-400 text-xs font-medium flex items-center"><X size={12} className="mr-0.5" /> Remove</button>
+                    </div>
                   ) : (
                     <button onClick={(e) => { e.stopPropagation(); handleAddRosterPlayer(null, p.name); }} className="text-indigo-400 hover:text-indigo-300 mt-2 text-xs font-medium flex items-center"><Plus size={12} className="mr-0.5" /> Add</button>
                   )}
@@ -3238,6 +3342,29 @@ export default function App() {
       {renderResultsEditor()}
       {renderPaymentSheet()}
       {renderSettings()}
+
+      {playerEditModal && (
+        <SheetShell title="Edit player" subtitle="Update the saved player profile." onClose={() => setPlayerEditModal(null)}>
+          <div className="space-y-3">
+            <label className="block">
+              <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Player name</span>
+              <input autoFocus value={playerEditModal.name} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, name: e.target.value }))} className={INPUT_CLS} />
+            </label>
+            <label className="block">
+              <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Nickname (optional)</span>
+              <input value={playerEditModal.nickname} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, nickname: e.target.value }))} className={INPUT_CLS} placeholder="Nickname" />
+            </label>
+            <label className="block">
+              <span className="block text-xs uppercase tracking-wide text-slate-500 mb-1">Notes (optional)</span>
+              <textarea rows={3} value={playerEditModal.notes} onChange={(e) => setPlayerEditModal(prev => ({ ...prev, notes: e.target.value }))} className={INPUT_CLS} placeholder="Player notes" />
+            </label>
+            <div className="flex gap-2 pt-2">
+              <button onClick={() => setPlayerEditModal(null)} className="flex-1 bg-slate-700 text-white font-semibold py-3 rounded-xl">Cancel</button>
+              <button onClick={savePlayerProfile} disabled={!playerEditModal.name.trim()} className="flex-1 bg-indigo-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">Save changes</button>
+            </div>
+          </div>
+        </SheetShell>
+      )}
 
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[60] bg-white text-[#1a1b24] font-semibold text-sm px-4 py-2.5 rounded-full shadow-xl max-w-[90vw] text-center">{toast}</div>
