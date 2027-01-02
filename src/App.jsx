@@ -596,6 +596,7 @@ export default function App() {
   const [roster, setRoster] = useState([]);
   const [rosterInput, setRosterInput] = useState('');
   const [playerEditModal, setPlayerEditModal] = useState(null);
+  const [rosterActionPlayer, setRosterActionPlayer] = useState(null);
   const [mergePlayerModal, setMergePlayerModal] = useState(null);
   const [newGamePlayerInput, setNewGamePlayerInput] = useState('');
   const [newGameModal, setNewGameModal] = useState({ isOpen: false, selectedPlayerIds: [] });
@@ -2497,67 +2498,67 @@ export default function App() {
     );
   };
 
-  const renderPlayers = () => (
-    <div className="max-w-4xl mx-auto animation-fade-in space-y-6">
-      <div className="flex justify-between items-end mb-6">
-        <div>
-          <h2 className="text-2xl font-bold text-white">Player Roster</h2>
-          <p className="text-sm text-slate-500 mt-1">Edit names, merge duplicate players, or remove players from the saved roster.</p>
+  const renderPlayers = () => {
+    const visibleRoster = [...roster].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    return (
+      <div className="max-w-4xl mx-auto animation-fade-in space-y-4 pb-6">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-bold text-white">Player Roster</h2>
+            <p className="text-sm text-slate-400 mt-1">All saved players · {visibleRoster.length} total. Tap any player to manage them.</p>
+          </div>
+          <button onClick={() => setActiveTab('rankings')} className="text-indigo-400 text-sm font-medium flex items-center shrink-0"><Trophy size={16} className="mr-1.5" /> Rankings</button>
         </div>
-        <button onClick={() => setActiveTab('rankings')} className="text-indigo-400 hover:text-indigo-300 text-sm font-medium flex items-center"><Trophy size={16} className="mr-1.5" /> Rankings</button>
-      </div>
-      <div className="bg-slate-800 rounded-xl border border-slate-700 shadow-lg overflow-hidden">
-        <div className="p-5 border-b border-slate-700 bg-slate-900/30">
-          <form onSubmit={handleAddRosterPlayer} className="flex gap-3">
-            <input type="text" placeholder="Enter new player name..." className="flex-1 bg-slate-900 border border-slate-600 rounded-lg py-3 px-4 text-white focus:outline-none focus:border-indigo-500" value={rosterInput} onChange={(e) => setRosterInput(e.target.value)} />
-            <button type="submit" className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 rounded-lg font-medium transition-colors shadow-lg shadow-indigo-900/20" disabled={!rosterInput.trim()}>Add Player</button>
-          </form>
-        </div>
-        <div className="grid grid-cols-1 gap-3 p-4">
-          {roster.map(p => {
+        <form onSubmit={handleAddRosterPlayer} className="flex gap-2 bg-slate-800 rounded-xl border border-slate-700 p-3">
+          <input type="text" placeholder="Enter new player name..." className="flex-1 min-w-0 bg-slate-900 border border-slate-600 rounded-lg py-3 px-3 text-white focus:outline-none focus:border-indigo-500" value={rosterInput} onChange={(e) => setRosterInput(e.target.value)} />
+          <button type="submit" className="bg-indigo-600 text-white px-4 rounded-lg font-semibold shrink-0" disabled={!rosterInput.trim()}><Plus size={18} /></button>
+        </form>
+        <div className="space-y-2">
+          {visibleRoster.map(p => {
             const st = statsByName[p.name];
             const rank = earningsRank[p.name];
-            const hasGames = st && st.games > 0;
             return (
-              <div key={p.id} onClick={() => { setSelectedPlayer(p); setStatsBackTab('players'); setActiveTab('playerStats'); }} className="bg-slate-900/50 rounded-xl p-4 border border-slate-700 hover:border-indigo-500/50 transition-colors cursor-pointer flex items-center justify-between gap-3">
+              <button key={p.id} type="button" onClick={() => setRosterActionPlayer(p)} className="w-full bg-slate-800 rounded-xl p-4 border border-slate-700 hover:border-indigo-500/60 active:bg-slate-700/70 transition-colors text-left flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-200 text-lg flex items-center gap-2 flex-wrap">
-                    {p.name}
+                  <div className="font-bold text-slate-100 text-base flex items-center gap-2 flex-wrap">
+                    <span className="truncate">{p.name}</span>
                     {rank && <span className="text-xs font-semibold bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full">#{rank}</span>}
                   </div>
-                  <div className="text-sm text-slate-500">{st?.games || 0} games{hasGames ? ` · ${formatPct(st.winRate)} wins` : ''}</div>
-                  {hasGames && st.avgMinutes !== null && <div className="text-xs text-slate-600 mt-0.5">avg {formatDuration(st.avgMinutes)} / game</div>}
+                  <div className="text-xs text-slate-400 mt-1">{st?.games || 0} games played</div>
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-3 shrink-0" onClick={e => e.stopPropagation()}>
-                  <span className={`font-bold ${toneOf(st?.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st?.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-400'}`}>{formatSigned(st?.totalNet || 0)}</span>
-                  <button onClick={() => openPlayerEditor(p)} className="text-indigo-400 hover:text-indigo-300 text-xs font-medium flex items-center"><Pencil size={12} className="mr-0.5" /> Edit</button>
-                  <button onClick={() => setMergePlayerModal({ sourceId: p.id, targetId: roster.find(r => r.id !== p.id)?.id || '' })} disabled={roster.length < 2} className="text-amber-400 hover:text-amber-300 text-xs font-medium flex items-center disabled:opacity-30"><Users size={12} className="mr-0.5" /> Merge</button>
-                  <button onClick={() => handleRemoveRosterPlayer(p.id)} className="text-rose-400 hover:text-rose-300 text-xs font-medium flex items-center"><Trash2 size={12} className="mr-0.5" /> Delete</button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className={`font-bold text-sm ${toneOf(st?.totalNet) === 'pos' ? 'text-emerald-400' : toneOf(st?.totalNet) === 'neg' ? 'text-rose-400' : 'text-slate-400'}`}>{formatSigned(st?.totalNet || 0)}</span>
+                  <ChevronRight size={18} className="text-slate-500" />
                 </div>
-              </div>
+              </button>
             );
           })}
-          {roster.length === 0 && <p className="text-slate-500 text-sm text-center py-6">No saved players yet.</p>}
+          {visibleRoster.length === 0 && <div className="bg-slate-800 border border-slate-700 rounded-xl p-8 text-center text-slate-400">No saved players yet. Add your first player above.</div>}
         </div>
-      </div>
-      {mergePlayerModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4">
-          <div className="bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-sm p-5">
-            <h3 className="text-lg font-bold text-white mb-2">Merge player records</h3>
-            <p className="text-sm text-slate-400 mb-4">The selected player will be merged into the destination player. Their game history and payment records will be combined.</p>
+        {rosterActionPlayer && (
+          <SheetShell title={rosterActionPlayer.name} subtitle="Manage this saved player profile." onClose={() => setRosterActionPlayer(null)}>
+            <div className="space-y-2">
+              <button onClick={() => { const p = rosterActionPlayer; setRosterActionPlayer(null); openPlayerEditor(p); }} className="w-full flex items-center gap-3 p-4 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold text-left"><Pencil size={18} className="text-indigo-400" /> Edit player</button>
+              <button disabled={roster.length < 2} onClick={() => { const p = rosterActionPlayer; setRosterActionPlayer(null); setMergePlayerModal({ sourceId: p.id, targetId: roster.find(r => r.id !== p.id)?.id || '' }); }} className="w-full flex items-center gap-3 p-4 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold text-left disabled:opacity-40"><Users size={18} className="text-amber-400" /> Merge with another player</button>
+              <button onClick={() => { const p = rosterActionPlayer; setRosterActionPlayer(null); handleRemoveRosterPlayer(p.id); }} className="w-full flex items-center gap-3 p-4 rounded-xl bg-rose-950/40 border border-rose-900/60 text-rose-300 font-semibold text-left"><Trash2 size={18} /> Delete from roster</button>
+            </div>
+          </SheetShell>
+        )}
+        {mergePlayerModal && (
+          <SheetShell title="Merge player records" subtitle="Choose the player who will keep the combined history and records." onClose={() => setMergePlayerModal(null)}>
             <label className="block text-xs text-slate-400 mb-1">Merge into</label>
             <select value={mergePlayerModal.targetId} onChange={e => setMergePlayerModal(prev => ({ ...prev, targetId: e.target.value }))} className={INPUT_CLS}>
-              {roster.filter(p => p.id !== mergePlayerModal.sourceId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {visibleRoster.filter(p => p.id !== mergePlayerModal.sourceId).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
             <div className="flex gap-2 mt-4">
               <button onClick={() => setMergePlayerModal(null)} className="flex-1 bg-slate-700 text-white font-semibold py-3 rounded-xl">Cancel</button>
               <button onClick={() => handleMergePlayers(mergePlayerModal.sourceId, mergePlayerModal.targetId)} disabled={!mergePlayerModal.targetId} className="flex-1 bg-amber-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">Continue</button>
             </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+          </SheetShell>
+        )}
+      </div>
+    );
+  };
 
   const renderPlayerStats = () => {
     if (!selectedPlayer) return null;
