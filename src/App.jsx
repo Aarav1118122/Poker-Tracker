@@ -10,7 +10,7 @@ import {
   TrendingUp, TrendingDown, Clock, Minus, LogOut, Settings, RotateCcw, Scale,
   Pencil, ArrowRightLeft, Coins, BookOpen,
   Home, Trophy, Activity, Play, Trash2,
-  User, Check, Archive, Menu, Share2, Search
+  User, UserMinus, Check, Archive, Menu, Share2, Search
 } from 'lucide-react';
 // --- Helper Functions ---
 const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -3212,6 +3212,7 @@ export default function App() {
   backHandlerRef.current = () => {
     // Close the top-most open sheet or dialog before leaving the current screen.
     if (confirmModal) { setConfirmModal(null); return true; }
+    if (playerEditModal) { setPlayerEditModal(null); return true; }
     if (cashOutModal.isOpen) { setCashOutModal({ isOpen: false, playerId: null, chipCount: '' }); return true; }
     if (customBuyInModal.isOpen) { setCustomBuyInModal({ isOpen: false, playerId: null, amount: '' }); return true; }
     if (transferModal.isOpen) { setTransferModal({ isOpen: false, fromId: '', toId: '', chips: '' }); return true; }
